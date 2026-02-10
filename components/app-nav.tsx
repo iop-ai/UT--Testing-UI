@@ -5,10 +5,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
   Gauge,
-  Search,
-  Layers,
-  GraduationCap,
-  Blend,
+  User,
   Menu,
   X,
   Home,
@@ -38,32 +35,11 @@ const navItems: NavItem[] = [
     description: "Corrosion surveys",
   },
   {
-    href: "/flaw-detection",
-    label: "Flaw Detection",
-    shortLabel: "Flaw Det.",
-    icon: <Search className="h-4 w-4" />,
-    description: "A-scan with gates",
-  },
-  {
-    href: "/tofd",
-    label: "TOFD",
-    shortLabel: "TOFD",
-    icon: <Layers className="h-4 w-4" />,
-    description: "Time of Flight Diffraction",
-  },
-  {
-    href: "/training",
-    label: "Training",
-    shortLabel: "Training",
-    icon: <GraduationCap className="h-4 w-4" />,
-    description: "Guided practice",
-  },
-  {
-    href: "/weld-inspection",
-    label: "Weld Inspection",
-    shortLabel: "Weld Insp.",
-    icon: <Blend className="h-4 w-4" />,
-    description: "Angle beam weld scanning",
+    href: "/profile",
+    label: "Profile",
+    shortLabel: "Profile",
+    icon: <User className="h-4 w-4" />,
+    description: "Inspector profile & settings",
   },
 ]
 

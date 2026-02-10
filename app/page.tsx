@@ -2,40 +2,16 @@ import Link from "next/link"
 
 const modes = [
   {
-    title: "UT-5000 Instrument",
-    description: "Full-featured thickness gauge and flaw detector with softkey menus, A-scan, B-scan views",
-    href: "/instrument",
-    icon: "📡",
-  },
-  {
     title: "Thickness Gauging",
     description: "Dedicated thickness measurement mode with min/max tracking and presets",
     href: "/thickness",
     icon: "📏",
   },
   {
-    title: "Flaw Detection",
-    description: "Angle beam flaw detection with dual gates and signal analysis",
-    href: "/flaw-detection",
-    icon: "🔍",
-  },
-  {
-    title: "Training Mode",
-    description: "Interactive training with scan surface, indication detection, and scoring",
-    href: "/training",
-    icon: "🎓",
-  },
-  {
-    title: "TOFD",
-    description: "Time of Flight Diffraction for crack sizing and weld inspection",
-    href: "/tofd",
-    icon: "📊",
-  },
-  {
-    title: "Weld Inspection",
-    description: "Angle beam weld scanning with beam path overlay and flaw positioning",
-    href: "/weld-inspection",
-    icon: "⚙️",
+    title: "Inspector Profile",
+    description: "Manage your NDT certification, preferences, and global measurement units",
+    href: "/profile",
+    icon: "👤",
   },
 ]
 
