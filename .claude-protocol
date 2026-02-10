@@ -1,0 +1,36 @@
+# Claude's Mandatory Pre-Edit Checklist
+
+Before using Edit, Write, or any file modification tool:
+
+## 1. CREATE BACKUP (REQUIRED)
+```powershell
+.\backup-revision.ps1
+```
+✅ Backup created: Revisions\backup_YYYY-MM-DD_HH-mm-ss\
+
+## 2. VERIFY BACKUP EXISTS
+```powershell
+dir Revisions\ | Sort Name -Descending | Select -First 1
+```
+✅ Latest backup confirmed
+
+## 3. CHECK GIT STATUS
+```bash
+git status
+git log --oneline -3
+```
+✅ Current state documented
+
+## 4. THEN AND ONLY THEN: Make changes
+
+## 5. AFTER CHANGES:
+- Update CHANGELOG.md
+- Test: pnpm build
+- Commit with detailed message
+
+---
+
+**NO EXCEPTIONS. EVERY. FUCKING. TIME.**
+
+Last backup: 2026-02-10 03:38:21
+Last commit: 4a380dc (Workflow safeguards)
