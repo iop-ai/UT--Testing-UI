@@ -1,0 +1,1000 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* =============================================================================
+   UT-5000 Pro - Professional NDT Instrument Interface
+   =============================================================================
+   Color system aligned with styles/globals.css professional instrument theme.
+   Teal/cyan primary, amber/gold accent, red alarms, dark instrument backgrounds.
+   ============================================================================= */
+
+:root {
+  /* ── Light mode palette ─────────────────────────────────────────────────── */
+  --background:        #f4f6f8;
+  --foreground:        #1a1e2e;
+  --card:              #ffffff;
+  --card-foreground:   #1a1e2e;
+  --popover:           #ffffff;
+  --popover-foreground:#1a1e2e;
+
+  /* Primary: Teal / Cyan for active elements */
+  --primary:           #0891b2;
+  --primary-hover:     #0e7490;
+  --primary-dim:       #a5d8e6;
+  --primary-foreground:#ffffff;
+
+  /* Secondary: Neutral surfaces */
+  --secondary:         #e8ecf0;
+  --secondary-foreground:#3a4060;
+
+  /* Muted: Subdued text and inactive elements */
+  --muted:             #e2e6ea;
+  --muted-foreground:  #64748b;
+
+  /* Accent: Amber / Gold for warnings, gates, highlights */
+  --accent:            #d97706;
+  --accent-hover:      #b45309;
+  --accent-dim:        #fde68a;
+  --accent-foreground: #ffffff;
+
+  /* Destructive: Red for alarms and critical states */
+  --destructive:            #dc2626;
+  --destructive-hover:      #b91c1c;
+  --destructive-dim:        #fecaca;
+  --destructive-foreground: #ffffff;
+
+  /* Success: Green for stable / good readings */
+  --success:           #0d9488;
+  --success-dim:       #99f6e4;
+  --success-foreground:#ffffff;
+
+  /* Borders & Inputs */
+  --border:            #d1d5db;
+  --border-bright:     #9ca3af;
+  --input:             #f1f5f9;
+  --ring:              #0891b2;
+
+  /* Charts */
+  --chart-1:           #00B4D8;
+  --chart-2:           #FFB703;
+  --chart-3:           #2EC4B2;
+  --chart-4:           #E63946;
+  --chart-5:           #9b5de5;
+
+  /* Radius */
+  --radius: 0.375rem;
+
+  /* Sidebar */
+  --sidebar:                    #0d1019;
+  --sidebar-foreground:         #e0e0e0;
+  --sidebar-primary:            #00B4D8;
+  --sidebar-primary-foreground: #0a0e14;
+  --sidebar-accent:             #1c2133;
+  --sidebar-accent-foreground:  #e0e0e0;
+  --sidebar-border:             #2a3050;
+  --sidebar-ring:               #00B4D8;
+
+  /* ── UT Instrument-specific tokens ────────────────────────────────────────── */
+  --ut-display-bg:     #e8ecf0;
+  --ut-display-inset:  #dce2e8;
+  --ut-grid:           rgba(8, 145, 178, 0.20);
+  --ut-grid-minor:     rgba(8, 145, 178, 0.07);
+  --ut-waveform:       #0891b2;
+  --ut-waveform-glow:  rgba(8, 145, 178, 0.35);
+  --ut-gate-a:         #d97706;
+  --ut-gate-b:         #7c3aed;
+  --ut-peak:           #dc2626;
+  --ut-readout:        #0891b2;
+  --ut-readout-glow:   rgba(8, 145, 178, 0.4);
+
+  /* LED states */
+  --ut-led-on:         #0891b2;
+  --ut-led-on-glow:    rgba(8, 145, 178, 0.45);
+  --ut-led-off:        #c8d4dc;
+  --ut-led-red:        #dc2626;
+  --ut-led-red-glow:   rgba(220, 38, 38, 0.5);
+  --ut-led-amber:      #d97706;
+  --ut-led-amber-glow: rgba(217, 119, 6, 0.45);
+  --ut-led-blue:       #0891b2;
+  --ut-led-blue-glow:  rgba(8, 145, 178, 0.45);
+
+  /* Instrument surface / bezel / panel */
+  --ut-surface:        #d8dce4;
+  --ut-surface-light:  #e2e6ee;
+  --ut-bezel:          #ccd2dc;
+  --ut-bezel-edge:     #b0b8c8;
+  --ut-trail:          rgba(8, 145, 178, 0.35);
+
+  /* ── Instrument chrome tokens (page-level UI) ───────────────────────────── */
+  --inst-bg:              #f0f2f5;
+  --inst-bg-alt:          #e8ecf0;
+  --inst-bg-panel:        #f4f6f8;
+  --inst-bg-header:       #edf0f4;
+  --inst-bg-inset:        #e4e8ec;
+  --inst-bg-hint:         #dce2e8;
+  --inst-text:            #1a2e3a;
+  --inst-text-secondary:  #3a5868;
+  --inst-text-muted:      #6a8898;
+  --inst-text-dim:        #94aab8;
+  --inst-accent:          #0891b2;
+  --inst-accent-bright:   #06b6d4;
+  --inst-accent-10:       rgba(8, 145, 178, 0.10);
+  --inst-accent-15:       rgba(8, 145, 178, 0.15);
+  --inst-accent-border:   rgba(8, 145, 178, 0.30);
+  --inst-border:          #c8d4dc;
+  --inst-border-subtle:   #dce2e8;
+  --inst-readout-stable:  #0891b2;
+  --inst-readout-unstable:#d97706;
+  --inst-readout-los:     #94a3b8;
+  --inst-los-bg:          rgba(148, 163, 184, 0.15);
+  --inst-stable-bg:       rgba(8, 145, 178, 0.12);
+  --inst-unstable-bg:     rgba(217, 119, 6, 0.12);
+  --inst-warning:         #d97706;
+  --inst-warning-bg:      rgba(217, 119, 6, 0.12);
+  --inst-error:           #dc2626;
+  --inst-error-bg:        rgba(220, 38, 38, 0.15);
+  --inst-blue:            #2563eb;
+  --inst-blue-bg:         rgba(37, 99, 235, 0.10);
+  --inst-badge-bg:        #e0f2fe;
+  --inst-tag-bg:          #dbeafe;
+  --inst-hint-text:       #94a3b8;
+  --inst-hover:           #e2e6ea;
+  --inst-green:           #059669;
+  --inst-green-bg:        rgba(5, 150, 105, 0.12);
+  --inst-purple:          #7c3aed;
+  --inst-purple-bg:       rgba(124, 58, 237, 0.12);
+
+  /* Legacy instrument chrome aliases (backward compat) */
+  --instrument-bezel:           #1e2232;
+  --instrument-bezel-highlight: #2e3448;
+  --instrument-bezel-shadow:    #0d1019;
+  --instrument-surface:         #161a26;
+  --instrument-inset:           #080b10;
+
+  /* Status colors */
+  --status-online:  #2EC4B2;
+  --status-warning: #FFB703;
+  --status-error:   #E63946;
+  --status-idle:    #7a8099;
+
+  /* Panel depth */
+  --ut-panel-shadow:   0 2px 12px rgba(0, 0, 0, 0.5),
+                       0 1px 3px rgba(0, 0, 0, 0.3);
+  --ut-inset-shadow:   inset 0 2px 8px rgba(0, 0, 0, 0.6),
+                       inset 0 1px 2px rgba(0, 0, 0, 0.3);
+  --ut-bezel-shadow:   inset 0 1px 0 rgba(255, 255, 255, 0.04),
+                       0 2px 8px rgba(0, 0, 0, 0.5);
+
+  /* Typography scale (instrument) */
+  --text-reading:     clamp(1.5rem, 3vw, 2.5rem);
+  --text-unit:        clamp(0.65rem, 1.2vw, 0.85rem);
+  --text-label:       clamp(0.6rem, 1vw, 0.75rem);
+  --text-panel-title: clamp(0.7rem, 1.1vw, 0.85rem);
+}
+
+.dark {
+  --background:        #0f1118;
+  --foreground:        #e0e0e0;
+  --card:              #161a26;
+  --card-foreground:   #e0e0e0;
+  --popover:           #131723;
+  --popover-foreground:#e0e0e0;
+  --primary:           #00B4D8;
+  --primary-foreground:#0a0e14;
+  --secondary:         #1c2133;
+  --secondary-foreground:#c0c4d0;
+  --muted:             #232840;
+  --muted-foreground:  #7a8099;
+  --accent:            #FFB703;
+  --accent-foreground: #0f1118;
+  --destructive:       #E63946;
+  --destructive-foreground:#ffffff;
+  --border:            #2a3050;
+  --input:             #1a1f30;
+  --ring:              #00B4D8;
+  --chart-1:           #00B4D8;
+  --chart-2:           #FFB703;
+  --chart-3:           #2EC4B2;
+  --chart-4:           #E63946;
+  --chart-5:           #9b5de5;
+  --sidebar:                    #0d1019;
+  --sidebar-foreground:         #e0e0e0;
+  --sidebar-primary:            #00B4D8;
+  --sidebar-primary-foreground: #0a0e14;
+  --sidebar-accent:             #1c2133;
+  --sidebar-accent-foreground:  #e0e0e0;
+  --sidebar-border:             #2a3050;
+  --sidebar-ring:               #00B4D8;
+
+  /* ── UT display tokens (dark) ─────────────────────────────────────────── */
+  --ut-display-bg:     #080b10;
+  --ut-display-inset:  #060810;
+  --ut-grid:           rgba(0, 180, 160, 0.25);
+  --ut-grid-minor:     rgba(0, 180, 160, 0.08);
+  --ut-waveform:       #00d4aa;
+  --ut-waveform-glow:  rgba(0, 212, 170, 0.55);
+  --ut-gate-a:         #f0a030;
+  --ut-gate-b:         #4488cc;
+  --ut-peak:           #e04050;
+  --ut-readout:        #00ffcc;
+  --ut-readout-glow:   rgba(0, 255, 204, 0.6);
+  --ut-led-on:         #40e0c0;
+  --ut-led-on-glow:    rgba(64, 224, 192, 0.65);
+  --ut-led-off:        #1a3030;
+  --ut-led-red:        #E63946;
+  --ut-led-red-glow:   rgba(230, 57, 70, 0.6);
+  --ut-led-amber:      #FFB703;
+  --ut-led-amber-glow: rgba(255, 183, 3, 0.55);
+  --ut-led-blue:       #00B4D8;
+  --ut-led-blue-glow:  rgba(0, 180, 216, 0.55);
+  --ut-surface:        #252a3a;
+  --ut-surface-light:  #2e3448;
+  --ut-bezel:          #1e2232;
+  --ut-bezel-edge:     #3a4060;
+  --ut-trail:          rgba(0, 180, 216, 0.4);
+
+  /* ── Instrument chrome tokens (dark) ──────────────────────────────────── */
+  --inst-bg:              #0a0e14;
+  --inst-bg-alt:          #0d1218;
+  --inst-bg-panel:        #0d1319;
+  --inst-bg-header:       #0f1520;
+  --inst-bg-inset:        #0c1018;
+  --inst-bg-hint:         #080b10;
+  --inst-text:            #a0dcc8;
+  --inst-text-secondary:  #8ac0a8;
+  --inst-text-muted:      #5a9a88;
+  --inst-text-dim:        #4a8a78;
+  --inst-accent:          #00d4aa;
+  --inst-accent-bright:   #00ffcc;
+  --inst-accent-10:       rgba(0, 212, 170, 0.10);
+  --inst-accent-15:       rgba(0, 212, 170, 0.15);
+  --inst-accent-border:   rgba(0, 212, 170, 0.30);
+  --inst-border:          #1a2a25;
+  --inst-border-subtle:   rgba(26, 42, 37, 0.50);
+  --inst-readout-stable:  #00ffcc;
+  --inst-readout-unstable:#f0a030;
+  --inst-readout-los:     #5a6a68;
+  --inst-los-bg:          rgba(58, 74, 72, 0.15);
+  --inst-stable-bg:       rgba(0, 212, 170, 0.15);
+  --inst-unstable-bg:     rgba(240, 160, 48, 0.15);
+  --inst-warning:         #f0a030;
+  --inst-warning-bg:      rgba(240, 160, 48, 0.20);
+  --inst-error:           #e04050;
+  --inst-error-bg:        rgba(224, 64, 80, 0.20);
+  --inst-blue:            #4488cc;
+  --inst-blue-bg:         rgba(68, 136, 204, 0.15);
+  --inst-badge-bg:        #141e1a;
+  --inst-tag-bg:          #1a3a30;
+  --inst-hint-text:       #3a5a50;
+  --inst-hover:           #141e1a;
+  --inst-green:           #44cc88;
+  --inst-green-bg:        rgba(68, 204, 136, 0.20);
+  --inst-purple:          #cc88ee;
+  --inst-purple-bg:       rgba(170, 68, 204, 0.20);
+}
+
+@theme inline {
+  --font-sans: "Inter", "Inter Fallback", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Geist Mono", "Geist Mono Fallback", monospace;
+
+  --color-background:             var(--background);
+  --color-foreground:             var(--foreground);
+  --color-card:                   var(--card);
+  --color-card-foreground:        var(--card-foreground);
+  --color-popover:                var(--popover);
+  --color-popover-foreground:     var(--popover-foreground);
+  --color-primary:                var(--primary);
+  --color-primary-foreground:     var(--primary-foreground);
+  --color-secondary:              var(--secondary);
+  --color-secondary-foreground:   var(--secondary-foreground);
+  --color-muted:                  var(--muted);
+  --color-muted-foreground:       var(--muted-foreground);
+  --color-accent:                 var(--accent);
+  --color-accent-foreground:      var(--accent-foreground);
+  --color-destructive:            var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border:                 var(--border);
+  --color-input:                  var(--input);
+  --color-ring:                   var(--ring);
+  --color-chart-1:                var(--chart-1);
+  --color-chart-2:                var(--chart-2);
+  --color-chart-3:                var(--chart-3);
+  --color-chart-4:                var(--chart-4);
+  --color-chart-5:                var(--chart-5);
+
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 6px);
+
+  --color-sidebar:                    var(--sidebar);
+  --color-sidebar-foreground:         var(--sidebar-foreground);
+  --color-sidebar-primary:            var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent:             var(--sidebar-accent);
+  --color-sidebar-accent-foreground:  var(--sidebar-accent-foreground);
+  --color-sidebar-border:             var(--sidebar-border);
+  --color-sidebar-ring:               var(--sidebar-ring);
+
+  /* UT custom Tailwind tokens */
+  --color-ut-display-bg:   var(--ut-display-bg);
+  --color-ut-grid:         var(--ut-grid);
+  --color-ut-grid-minor:   var(--ut-grid-minor);
+  --color-ut-waveform:     var(--ut-waveform);
+  --color-ut-waveform-glow:var(--ut-waveform-glow);
+  --color-ut-gate-a:       var(--ut-gate-a);
+  --color-ut-gate-b:       var(--ut-gate-b);
+  --color-ut-peak:         var(--ut-peak);
+  --color-ut-readout:      var(--ut-readout);
+  --color-ut-led-on:       var(--ut-led-on);
+  --color-ut-led-off:      var(--ut-led-off);
+  --color-ut-surface:      var(--ut-surface);
+  --color-ut-trail:        var(--ut-trail);
+}
+
+/* =============================================================================
+   Base layer
+   ============================================================================= */
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+  html, body {
+    overflow: hidden;
+    height: 100%;
+  }
+  /* Ensure tabular numbers in monospaced contexts */
+  .font-mono,
+  [class*="font-mono"] {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+}
+
+/* =============================================================================
+   Typography - Instrument Readings
+   ============================================================================= */
+
+.reading-primary {
+  font-family: var(--font-mono);
+  font-size: var(--text-reading);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.reading-unit {
+  font-family: var(--font-mono);
+  font-size: var(--text-unit);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.7;
+}
+
+.reading-label {
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted-foreground);
+}
+
+.panel-title {
+  font-family: var(--font-sans);
+  font-size: var(--text-panel-title);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+/* =============================================================================
+   Custom Scrollbars
+   ============================================================================= */
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--instrument-inset);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+  border: 1px solid var(--instrument-inset);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+}
+
+::-webkit-scrollbar-corner {
+  background: var(--instrument-inset);
+}
+
+/* Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) var(--instrument-inset);
+}
+
+/* =============================================================================
+   LED Indicator Animations
+   ============================================================================= */
+
+.led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3);
+  transition: all 0.15s ease;
+}
+
+.led-green {
+  background: var(--status-online);
+  box-shadow:
+    inset 0 -1px 2px rgba(0, 0, 0, 0.3),
+    0 0 6px rgba(46, 196, 178, 0.5);
+}
+
+.led-green-blink {
+  background: var(--status-online);
+  animation: led-blink-green 1s ease-in-out infinite;
+}
+
+.led-amber {
+  background: var(--status-warning);
+  box-shadow:
+    inset 0 -1px 2px rgba(0, 0, 0, 0.3),
+    0 0 6px rgba(255, 183, 3, 0.5);
+}
+
+.led-amber-blink {
+  background: var(--status-warning);
+  animation: led-blink-amber 0.6s ease-in-out infinite;
+}
+
+.led-red {
+  background: var(--status-error);
+  box-shadow:
+    inset 0 -1px 2px rgba(0, 0, 0, 0.3),
+    0 0 8px rgba(230, 57, 70, 0.6);
+}
+
+.led-red-blink {
+  background: var(--status-error);
+  animation: led-blink-red 0.4s ease-in-out infinite;
+}
+
+.led-off {
+  background: #2a3050;
+  box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3);
+}
+
+@keyframes led-blink-green {
+  0%, 100% { box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3), 0 0 6px rgba(46, 196, 178, 0.5); opacity: 1; }
+  50% { box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3), 0 0 2px rgba(46, 196, 178, 0.2); opacity: 0.6; }
+}
+
+@keyframes led-blink-amber {
+  0%, 100% { box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3), 0 0 8px rgba(255, 183, 3, 0.6); opacity: 1; }
+  50% { box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3), 0 0 2px rgba(255, 183, 3, 0.2); opacity: 0.5; }
+}
+
+@keyframes led-blink-red {
+  0%, 100% { box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3), 0 0 10px rgba(230, 57, 70, 0.7); opacity: 1; }
+  50% { box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3), 0 0 2px rgba(230, 57, 70, 0.2); opacity: 0.4; }
+}
+
+/* =============================================================================
+   Instrument Bezel / Frame Styling
+   ============================================================================= */
+
+.instrument-bezel {
+  background: linear-gradient(
+    180deg,
+    var(--instrument-bezel-highlight) 0%,
+    var(--instrument-bezel) 4%,
+    var(--instrument-bezel) 96%,
+    var(--instrument-bezel-shadow) 100%
+  );
+  border: 1px solid var(--instrument-bezel-shadow);
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 var(--instrument-bezel-highlight),
+    0 2px 8px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+.instrument-inset {
+  background: var(--instrument-inset);
+  border: 1px solid var(--instrument-bezel-shadow);
+  border-radius: 4px;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+.instrument-display {
+  background: var(--ut-display-bg);
+  border: 2px solid var(--instrument-bezel-shadow);
+  border-radius: 4px;
+  box-shadow:
+    inset 0 2px 10px rgba(0, 0, 0, 0.6),
+    inset 0 0 30px rgba(0, 0, 0, 0.3),
+    0 1px 0 var(--instrument-bezel-highlight);
+}
+
+.instrument-label {
+  font-family: var(--font-sans);
+  font-size: 0.6rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: var(--muted-foreground);
+}
+
+/* =============================================================================
+   Button Press Effects
+   ============================================================================= */
+
+.instrument-btn {
+  position: relative;
+  background: linear-gradient(
+    180deg,
+    var(--ut-surface-light) 0%,
+    var(--ut-surface) 100%
+  );
+  border: 1px solid var(--instrument-bezel-shadow);
+  border-radius: 4px;
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: all 0.08s ease;
+  cursor: pointer;
+  user-select: none;
+}
+
+.instrument-btn:hover {
+  background: linear-gradient(
+    180deg,
+    #353b50 0%,
+    #2e3448 100%
+  );
+}
+
+.instrument-btn:active {
+  background: linear-gradient(
+    180deg,
+    #1e2232 0%,
+    var(--ut-surface) 100%
+  );
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    inset 0 1px 3px rgba(0, 0, 0, 0.4);
+  transform: translateY(1px);
+}
+
+.instrument-btn-primary {
+  background: linear-gradient(
+    180deg,
+    var(--primary) 0%,
+    var(--primary-dim) 100%
+  );
+  border-color: var(--primary-dim);
+  color: var(--primary-foreground);
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 8px rgba(0, 180, 216, 0.2);
+}
+
+.instrument-btn-primary:hover {
+  background: linear-gradient(
+    180deg,
+    var(--primary-hover) 0%,
+    var(--primary) 100%
+  );
+}
+
+.instrument-btn-primary:active {
+  background: linear-gradient(
+    180deg,
+    var(--primary-dim) 0%,
+    var(--primary) 100%
+  );
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    inset 0 1px 3px rgba(0, 0, 0, 0.3);
+  transform: translateY(1px);
+}
+
+/* Soft-key style (row of buttons beneath display) */
+.softkey {
+  padding: 6px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  transition: all 0.1s ease;
+  cursor: pointer;
+}
+
+.softkey:hover {
+  color: var(--foreground);
+  border-bottom-color: var(--primary);
+}
+
+.softkey-active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+/* =============================================================================
+   CRT Scanline Effect (toggleable via class on parent)
+   ============================================================================= */
+
+.crt-effect {
+  position: relative;
+}
+
+.crt-effect::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0, 0, 0, 0.06) 2px,
+    rgba(0, 0, 0, 0.06) 4px
+  );
+  border-radius: inherit;
+  z-index: 10;
+}
+
+/* Subtle phosphor glow for display areas */
+.crt-glow {
+  position: relative;
+}
+
+.crt-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(64, 224, 192, 0.03) 0%,
+    transparent 70%
+  );
+  border-radius: inherit;
+  z-index: 5;
+}
+
+/* =============================================================================
+   Navigation
+   ============================================================================= */
+
+.nav-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  text-decoration: none;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nav-tab:hover {
+  color: var(--foreground);
+  background: var(--secondary);
+}
+
+.nav-tab-active {
+  color: var(--primary);
+  background: rgba(0, 180, 216, 0.08);
+}
+
+.nav-tab-active::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  background: var(--primary);
+  border-radius: 1px 1px 0 0;
+}
+
+/* =============================================================================
+   Status Bar
+   ============================================================================= */
+
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  height: 28px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  color: var(--muted-foreground);
+  background: var(--instrument-bezel);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.status-bar-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-bar-separator {
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+
+/* =============================================================================
+   Mode Card (Landing Page)
+   ============================================================================= */
+
+.mode-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  overflow: hidden;
+}
+
+.mode-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    rgba(0, 180, 216, 0) 0%,
+    rgba(0, 180, 216, 0.03) 100%
+  );
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.mode-card:hover {
+  border-color: var(--primary);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3), 0 0 12px rgba(0, 180, 216, 0.08);
+  transform: translateY(-2px);
+}
+
+.mode-card:hover::before {
+  opacity: 1;
+}
+
+.mode-card-icon {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: rgba(0, 180, 216, 0.1);
+  color: var(--primary);
+}
+
+.mode-card-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  border-radius: 3px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+}
+
+/* =============================================================================
+   Panel transitions
+   ============================================================================= */
+
+.panel-transition {
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Scan surface cursor */
+.scan-surface {
+  cursor: none;
+}
+
+.scan-surface:active {
+  cursor: none;
+}
+
+/* =============================================================================
+   Battery indicator
+   ============================================================================= */
+
+.battery-icon {
+  position: relative;
+  width: 20px;
+  height: 10px;
+  border: 1px solid var(--muted-foreground);
+  border-radius: 2px;
+}
+
+.battery-icon::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  top: 2px;
+  width: 2px;
+  height: 4px;
+  background: var(--muted-foreground);
+  border-radius: 0 1px 1px 0;
+}
+
+.battery-fill {
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 1px;
+  transition: width 0.3s ease;
+}
+
+/* =============================================================================
+   Focus Styles (Accessibility)
+   ============================================================================= */
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 4px var(--primary);
+}
+
+/* =============================================================================
+   Responsive
+   ============================================================================= */
+
+@media (max-width: 768px) {
+  .status-bar {
+    font-size: 0.6rem;
+    gap: 8px;
+    padding: 0 8px;
+  }
+
+  .mode-card {
+    padding: 16px;
+  }
+}
+
+/* =============================================================================
+   Print Styles
+   ============================================================================= */
+
+@media print {
+  :root {
+    --background: #ffffff;
+    --foreground: #111111;
+    --card: #f8f8f8;
+    --card-foreground: #111111;
+    --border: #cccccc;
+    --muted-foreground: #666666;
+    --ut-display-bg: #f0f0f0;
+    --ut-readout: #111111;
+  }
+
+  body {
+    background: white !important;
+    color: black !important;
+    font-size: 10pt;
+  }
+
+  .instrument-bezel,
+  .instrument-inset,
+  .instrument-display {
+    box-shadow: none !important;
+    border: 1px solid #ccc !important;
+    background: white !important;
+  }
+
+  .led, .led-green, .led-amber, .led-red,
+  .battery-icon,
+  .softkey,
+  .nav-tab {
+    display: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* =============================================================================
+   Utility: fade-in for page transitions
+   ============================================================================= */
+
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fade-in-up 0.4s ease-out forwards;
+}
+
+.animate-fade-in-up-delay-1 { animation-delay: 0.05s; opacity: 0; }
+.animate-fade-in-up-delay-2 { animation-delay: 0.1s; opacity: 0; }
+.animate-fade-in-up-delay-3 { animation-delay: 0.15s; opacity: 0; }
+.animate-fade-in-up-delay-4 { animation-delay: 0.2s; opacity: 0; }
+.animate-fade-in-up-delay-5 { animation-delay: 0.25s; opacity: 0; }
+
+/* =============================================================================
+   Reduced Motion
+   ============================================================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

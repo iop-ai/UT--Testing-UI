@@ -1,0 +1,1854 @@
+"use client"
+
+import { useState, useCallback, useMemo, useEffect, useRef } from "react"
+import { AScanDisplay } from "@/components/ascan-display"
+import {
+  type TransducerConfig,
+  type MaterialConfig,
+  type SignalConfig,
+  type GateConfig,
+  type WaveformPoint,
+  generateAScan,
+  applyRectification,
+  measureGate,
+  getVelocity,
+  calculateThickness,
+  calculateDeadZone,
+} from "@/lib/ut-signal"
+import {
+  calculateNearField,
+  calculateBeamSpread,
+  calculateWavelength,
+} from "@/lib/ut-materials"
+import {
+  calculateZeroOffsetTwoPoint,
+  calculateZeroOffsetSinglePoint,
+  calculateVelocitySinglePoint,
+  suggestGatePosition,
+  isEchoCaptured,
+} from "@/lib/ut-calibration"
+
+// ---------------------------------------------------------------------------
+// 38DL Plus measurement modes
+// ---------------------------------------------------------------------------
+
+type MeasMode = "pe" | "auto-ee" | "manual-ee"
+
+const MEAS_MODE_LABELS: Record<MeasMode, string> = {
+  pe: "P-E",
+  "auto-ee": "A-E-E",
+  "manual-ee": "M-E-E",
+}
+
+// ---------------------------------------------------------------------------
+// Material presets (38DL Plus style)
+// ---------------------------------------------------------------------------
+
+const MATERIAL_PRESETS = [
+  { key: "steel", name: "Carbon Steel", velocity: 5900, attenuation: 0.04 },
+  { key: "stainless", name: "Stainless 304", velocity: 5800, attenuation: 0.06 },
+  { key: "aluminum", name: "Aluminum", velocity: 6320, attenuation: 0.02 },
+  { key: "copper", name: "Copper", velocity: 4700, attenuation: 0.08 },
+  { key: "titanium", name: "Titanium", velocity: 6100, attenuation: 0.03 },
+  { key: "cast-iron", name: "Cast Iron", velocity: 4600, attenuation: 0.15 },
+  { key: "plastic", name: "HDPE", velocity: 2400, attenuation: 0.50 },
+  { key: "glass", name: "Glass", velocity: 5640, attenuation: 0.01 },
+]
+
+// ---------------------------------------------------------------------------
+// Transducer presets (38DL Plus probe library)
+// ---------------------------------------------------------------------------
+
+const TRANSDUCER_PRESETS = [
+  { name: "D790-SM  5 MHz", isDual: true, config: { frequency: 5, elementSize: 10, bandwidth: "medium" as const } },
+  { name: "D791    10 MHz", isDual: true, config: { frequency: 10, elementSize: 6, bandwidth: "wide" as const } },
+  { name: "D797-SM  7.5MHz", isDual: true, config: { frequency: 7.5, elementSize: 6, bandwidth: "wide" as const } },
+  { name: "M2017  2.25 MHz", isDual: false, config: { frequency: 2.25, elementSize: 13, bandwidth: "medium" as const } },
+  { name: "M1036   4 MHz", isDual: false, config: { frequency: 4, elementSize: 10, bandwidth: "medium" as const } },
+  { name: "V260-SM 15 MHz", isDual: false, config: { frequency: 15, elementSize: 3, bandwidth: "wide" as const } },
+  { name: "M1020   1 MHz", isDual: false, config: { frequency: 1, elementSize: 25, bandwidth: "narrow" as const } },
+]
+
+// ---------------------------------------------------------------------------
+// Softkey menu system types
+// ---------------------------------------------------------------------------
+
+type TopMenu = null | "GAIN" | "RANGE" | "PULSER" | "RCVR" | "BEAM" | "SETUP" | "MEAS"
+type SetupSub = null | "material" | "calibration" | "units" | "display" | "probe"
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val))
+}
+
+function fmt(val: number, dec: number): string {
+  return val.toFixed(dec)
+}
+
+// ---------------------------------------------------------------------------
+// Calibration block definitions
+// ---------------------------------------------------------------------------
+
+interface CalBlockStep {
+  label: string
+  thicknessMm: number
+  thicknessIn: number
+}
+
+interface CalBlock {
+  id: string
+  name: string
+  steps: CalBlockStep[]
+}
+
+const CAL_BLOCKS: CalBlock[] = [
+  {
+    id: "5-step",
+    name: "5-Step Wedge",
+    steps: [
+      { label: "1", thicknessMm: 2.54, thicknessIn: 0.100 },
+      { label: "2", thicknessMm: 5.08, thicknessIn: 0.200 },
+      { label: "3", thicknessMm: 7.62, thicknessIn: 0.300 },
+      { label: "4", thicknessMm: 10.16, thicknessIn: 0.400 },
+      { label: "5", thicknessMm: 12.70, thicknessIn: 0.500 },
+    ],
+  },
+  {
+    id: "4-step",
+    name: "4-Step Block",
+    steps: [
+      { label: "1", thicknessMm: 6.35, thicknessIn: 0.250 },
+      { label: "2", thicknessMm: 12.70, thicknessIn: 0.500 },
+      { label: "3", thicknessMm: 19.05, thicknessIn: 0.750 },
+      { label: "4", thicknessMm: 25.40, thicknessIn: 1.000 },
+    ],
+  },
+  {
+    id: "tipsey",
+    name: "Tipsey Block",
+    steps: [
+      { label: "1\"",    thicknessMm: 25.40,  thicknessIn: 1.000 },
+      { label: "2\"",    thicknessMm: 50.80,  thicknessIn: 2.000 },
+      { label: "3\"",    thicknessMm: 76.20,  thicknessIn: 3.000 },
+      { label: "4\"",    thicknessMm: 101.60, thicknessIn: 4.000 },
+      { label: "25mm",   thicknessMm: 25.00,  thicknessIn: 0.984 },
+      { label: "50mm",   thicknessMm: 50.00,  thicknessIn: 1.969 },
+      { label: "75mm",   thicknessMm: 75.00,  thicknessIn: 2.953 },
+      { label: "100mm",  thicknessMm: 100.00, thicknessIn: 3.937 },
+    ],
+  },
+]
+
+// ---------------------------------------------------------------------------
+// Calibration state types
+// ---------------------------------------------------------------------------
+
+type CalMode = "select-block" | "do-zero" | "cal-vel" | "cal-zero" | "done" | null
+type CaptureTarget = "thin" | "thick" | "vel" | "zero"
+
+interface CalState {
+  mode: CalMode
+  blockIdx: number
+  zeroThinStep: number
+  zeroThickStep: number
+  zeroThinTOF: number | null
+  zeroThickTOF: number | null
+  zeroThinThk: number        // user-editable thickness (mm) for thin step
+  zeroThickThk: number       // user-editable thickness (mm) for thick step
+  velStep: number
+  velTOF: number | null
+  velThk: number              // user-editable thickness (mm) for vel step
+  calZeroStep: number
+  calZeroTOF: number | null
+  calZeroThk: number          // user-editable thickness (mm) for cal-zero step
+  computedProbeDelay: number | null
+  computedVelocity: number | null
+  computedZeroOffset: number | null
+  recentAmplitudes: number[]
+  captureTarget: CaptureTarget
+}
+
+function initialCalState(): CalState {
+  return {
+    mode: null,
+    blockIdx: 0,
+    zeroThinStep: 0,
+    zeroThickStep: -1, // -1 means "last step" (resolved dynamically)
+    zeroThinTOF: null,
+    zeroThickTOF: null,
+    zeroThinThk: CAL_BLOCKS[0]!.steps[0]!.thicknessMm,
+    zeroThickThk: CAL_BLOCKS[0]!.steps[CAL_BLOCKS[0]!.steps.length - 1]!.thicknessMm,
+    velStep: -1,
+    velTOF: null,
+    velThk: CAL_BLOCKS[0]!.steps[CAL_BLOCKS[0]!.steps.length - 1]!.thicknessMm,
+    calZeroStep: 0,
+    calZeroTOF: null,
+    calZeroThk: CAL_BLOCKS[0]!.steps[0]!.thicknessMm,
+    computedProbeDelay: null,
+    computedVelocity: null,
+    computedZeroOffset: null,
+    recentAmplitudes: [],
+    captureTarget: "thin",
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Auto-gate constants
+// ---------------------------------------------------------------------------
+
+const MIN_PEAK = 0.05          // 5% FSH minimum to consider a peak
+const MARGIN_FACTOR = 0.5      // half pulse-width margin each side of gate
+const MIN_GATE_WIDTH = 1.0     // μs minimum gate width
+const GATE_THRESHOLD = 10      // % FSH default gate threshold
+const TRACKING_ALPHA = 0.3     // EMA smoothing for gate position tracking
+const MAX_LOST_CYCLES = 10     // hold last position this many cycles when echo lost
+
+// ---------------------------------------------------------------------------
+// Echo peak detection
+// ---------------------------------------------------------------------------
+
+interface EchoPeak {
+  time: number       // μs — peak location
+  amplitude: number  // 0-1 rectified amplitude
+  pulseWidth: number // μs — estimated width at half-amplitude
+}
+
+function findEchoPeaks(
+  waveform: WaveformPoint[],
+  deadZoneUs: number,
+  minPeak: number,
+  frequency: number,
+): EchoPeak[] {
+  const period = 1 / frequency // μs per cycle
+  const mergeWindow = 3 * period
+  const peaks: EchoPeak[] = []
+
+  // Scan for local maxima above minPeak after the dead zone
+  for (let i = 1; i < waveform.length - 1; i++) {
+    const p = waveform[i]!
+    if (p.time < deadZoneUs) continue
+    const amp = Math.abs(p.amplitude)
+    if (amp < minPeak) continue
+
+    const prev = Math.abs(waveform[i - 1]!.amplitude)
+    const next = Math.abs(waveform[i + 1]!.amplitude)
+    if (amp >= prev && amp >= next) {
+      // Estimate pulse width from half-amplitude crossings
+      const halfAmp = amp * 0.5
+      let leftTime = p.time
+      let rightTime = p.time
+      for (let j = i - 1; j >= 0; j--) {
+        if (Math.abs(waveform[j]!.amplitude) < halfAmp) { leftTime = waveform[j]!.time; break }
+      }
+      for (let j = i + 1; j < waveform.length; j++) {
+        if (Math.abs(waveform[j]!.amplitude) < halfAmp) { rightTime = waveform[j]!.time; break }
+      }
+      const pulseWidth = Math.max(rightTime - leftTime, period)
+
+      // Merge closely-spaced peaks — keep the strongest
+      const existing = peaks.find((pk) => Math.abs(pk.time - p.time) < mergeWindow)
+      if (existing) {
+        if (amp > existing.amplitude) {
+          existing.time = p.time
+          existing.amplitude = amp
+          existing.pulseWidth = pulseWidth
+        }
+      } else {
+        peaks.push({ time: p.time, amplitude: amp, pulseWidth })
+      }
+    }
+  }
+
+  peaks.sort((a, b) => a.time - b.time)
+  return peaks
+}
+
+// ---------------------------------------------------------------------------
+// Auto-gate computation
+// ---------------------------------------------------------------------------
+
+function computeAutoGates(
+  peaks: EchoPeak[],
+  mode: MeasMode,
+  lastA: { start: number; width: number } | null,
+  lastB: { start: number; width: number } | null,
+  lostCounter: number,
+): { gateA: { start: number; width: number } | null; gateB: { start: number; width: number } | null } {
+  function gateFromPeak(pk: EchoPeak): { start: number; width: number } {
+    const margin = pk.pulseWidth * MARGIN_FACTOR
+    const width = Math.max(pk.pulseWidth + 2 * margin, MIN_GATE_WIDTH)
+    const start = Math.max(0, pk.time - margin - pk.pulseWidth / 2)
+    return { start, width }
+  }
+
+  function smooth(
+    newPos: { start: number; width: number },
+    prev: { start: number; width: number } | null,
+  ): { start: number; width: number } {
+    if (!prev) return newPos
+    return {
+      start: prev.start + TRACKING_ALPHA * (newPos.start - prev.start),
+      width: prev.width + TRACKING_ALPHA * (newPos.width - prev.width),
+    }
+  }
+
+  function holdOrNull(prev: { start: number; width: number } | null): { start: number; width: number } | null {
+    return lostCounter < MAX_LOST_CYCLES ? prev : null
+  }
+
+  if (mode === "pe") {
+    if (peaks.length >= 1) {
+      return { gateA: smooth(gateFromPeak(peaks[0]!), lastA), gateB: null }
+    }
+    return { gateA: holdOrNull(lastA), gateB: null }
+  }
+
+  if (mode === "auto-ee") {
+    if (peaks.length >= 2) {
+      return {
+        gateA: smooth(gateFromPeak(peaks[0]!), lastA),
+        gateB: smooth(gateFromPeak(peaks[1]!), lastB),
+      }
+    }
+    if (peaks.length === 1) {
+      return {
+        gateA: smooth(gateFromPeak(peaks[0]!), lastA),
+        gateB: holdOrNull(lastB),
+      }
+    }
+    return { gateA: holdOrNull(lastA), gateB: holdOrNull(lastB) }
+  }
+
+  // manual-ee — no auto computation
+  return { gateA: null, gateB: null }
+}
+
+// ===========================================================================
+// COMPONENT
+// ===========================================================================
+
+export default function ThicknessPage() {
+  // =========================================================================
+  // STATE
+  // =========================================================================
+
+  // Defer waveform generation until after hydration to avoid SSR mismatch
+  // (generateAScan uses Math.random() for noise — non-deterministic)
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => { setMounted(true) }, [])
+
+  const [frozen, setFrozen] = useState(false)
+  const [updateKey, setUpdateKey] = useState(0)
+  const [measMode, setMeasMode] = useState<MeasMode>("pe")
+
+  const [transducer, setTransducer] = useState<TransducerConfig>({
+    frequency: 5,
+    elementSize: 10,
+    waveMode: "longitudinal",
+    damping: 0.5,
+    bandwidth: "medium",
+  })
+  const [probePresetIdx, setProbePresetIdx] = useState(0)
+
+  const [material, setMaterial] = useState<MaterialConfig>({
+    velocity: 5900,
+    thickness: 25,
+    attenuation: 0.03,
+  })
+  const [materialPresetIdx, setMaterialPresetIdx] = useState(0)
+
+  const [signal, setSignal] = useState<SignalConfig>({
+    gain: 40,
+    range: 100,
+    delay: 0,
+    noiseFloor: 0.02,
+    rectification: "full-wave",
+    prf: 1000,
+    pulserEnergy: "medium",
+    pulserMode: "spike",
+    pulserVoltage: 200,
+    pulserImpedance: 50,
+    receiverMode: "pe",
+    filter: "broadband",
+    filterLow: 1,
+    filterHigh: 10,
+  })
+
+  const [gateA, setGateA] = useState<GateConfig>({
+    enabled: true, start: 2, width: 80, threshold: 20, mode: "peak",
+  })
+  const [gateB, setGateB] = useState<GateConfig>({
+    enabled: false, start: 30, width: 40, threshold: 20, mode: "peak",
+  })
+
+  const [units, setUnits] = useState<"mm" | "in">("in")
+  const [zeroOffset, setZeroOffset] = useState(0)
+
+  // Menu state
+  const [activeMenu, setActiveMenu] = useState<TopMenu>(null)
+  const [setupSub, setSetupSub] = useState<SetupSub>(null)
+  const [paramIdx, setParamIdx] = useState(0)
+
+  // Calibration state
+  const [calActive, setCalActive] = useState(false)
+  const [calState, setCalState] = useState<CalState>(initialCalState())
+  const [calStepHighlight, setCalStepHighlight] = useState<number | null>(null)
+  const preCalRef = useRef<{ thickness: number; gateA: GateConfig; gain: number; noiseFloor: number } | null>(null)
+
+  // Auto-gate tracking refs
+  const lastGateARef = useRef<{ start: number; width: number } | null>(null)
+  const lastGateBRef = useRef<{ start: number; width: number } | null>(null)
+  const echoLostCounterRef = useRef(0)
+
+  // Use refs to avoid stale closures in keyboard handler
+  const stateRef = useRef({ signal, transducer, material, activeMenu, setupSub, paramIdx, frozen, units, measMode, zeroOffset, materialPresetIdx, probePresetIdx, gateA, gateB, calActive, calState, calStepHighlight })
+  stateRef.current = { signal, transducer, material, activeMenu, setupSub, paramIdx, frozen, units, measMode, zeroOffset, materialPresetIdx, probePresetIdx, gateA, gateB, calActive, calState, calStepHighlight }
+
+  // =========================================================================
+  // DERIVED
+  // =========================================================================
+
+  const effectiveVelocity = useMemo(() => getVelocity(transducer, material), [transducer, material])
+  const isDualElement = TRANSDUCER_PRESETS[probePresetIdx]?.isDual ?? false
+
+  const rawWaveform = useMemo(
+    () => mounted ? generateAScan(transducer, material, signal, []) : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [transducer, material, signal, updateKey, mounted],
+  )
+
+  // Suppress initial pulse for dual element probes (separate TX/RX crystals = no main bang)
+  const cleanWaveform = useMemo(() => {
+    if (!isDualElement) return rawWaveform
+    const dz = calculateDeadZone(transducer, effectiveVelocity)
+    const blankEnd = dz.deadZoneUs * 1.5
+    return rawWaveform.map(p => p.time < blankEnd ? { ...p, amplitude: 0 } : p)
+  }, [rawWaveform, isDualElement, transducer, effectiveVelocity])
+
+  const waveform = useMemo(
+    () => applyRectification(cleanWaveform, signal.rectification),
+    [cleanWaveform, signal.rectification],
+  )
+
+  const gateAMeas = useMemo(
+    () => measureGate(waveform, gateA, material, effectiveVelocity),
+    [waveform, gateA, material, effectiveVelocity],
+  )
+
+  const gateBMeas = useMemo(
+    () => measureGate(waveform, gateB, material, effectiveVelocity),
+    [waveform, gateB, material, effectiveVelocity],
+  )
+
+  const thkMeas = useMemo(() => {
+    // P-E mode: prefer gate-based measurement if gate has locked
+    if (measMode === "pe" && gateAMeas.triggered) {
+      const measured = calculateThickness(gateAMeas.peakTime, effectiveVelocity) - zeroOffset
+      const ampPct = gateAMeas.peakAmplitude
+      const stability: "STABLE" | "UNSTABLE" | "LOS" = ampPct > 30 ? "STABLE" : ampPct > 15 ? "UNSTABLE" : "LOS"
+      return { thickness: Math.max(0, measured), amplitude: ampPct, stable: true, stability }
+    }
+    // Fallback: scan full waveform for max peak (after initial pulse)
+    const afterPulse = waveform.filter((p) => p.time > 1)
+    let maxAmp = 0, maxTime = 0
+    for (const p of afterPulse) {
+      const a = Math.abs(p.amplitude)
+      if (a > maxAmp) { maxAmp = a; maxTime = p.time }
+    }
+    const measured = calculateThickness(maxTime, effectiveVelocity) - zeroOffset
+    const ampPct = maxAmp * 100
+    const hasEcho = maxAmp > 0.02
+    const stability: "STABLE" | "UNSTABLE" | "LOS" = !hasEcho ? "LOS" : ampPct > 30 ? "STABLE" : "UNSTABLE"
+    return { thickness: Math.max(0, measured), amplitude: ampPct, stable: hasEcho, stability }
+  }, [measMode, waveform, gateAMeas, effectiveVelocity, zeroOffset])
+
+  const eeThk = useMemo(() => {
+    if ((measMode !== "auto-ee" && measMode !== "manual-ee") || !gateAMeas.triggered || !gateBMeas.triggered)
+      return { value: 0, valid: false }
+    const dt = Math.abs(gateBMeas.peakTime - gateAMeas.peakTime)
+    return { value: Math.max(0, (dt * effectiveVelocity) / 2 / 1000), valid: true }
+  }, [measMode, gateAMeas, gateBMeas, effectiveVelocity])
+
+  // Current amplitude: gate reading if triggered, else waveform peak (always provides a value)
+  const currentAmpPct = useMemo(() => {
+    if (gateAMeas.triggered && gateAMeas.peakAmplitude > 0) return gateAMeas.peakAmplitude
+    // Scan waveform for max amplitude (skip initial pulse < 1μs)
+    let maxAmp = 0
+    for (const p of waveform) {
+      if (p.time < 1) continue
+      const a = Math.abs(p.amplitude)
+      if (a > maxAmp) maxAmp = a
+    }
+    return maxAmp * 100
+  }, [gateAMeas, waveform])
+
+  const displayThk = (measMode === "auto-ee" || measMode === "manual-ee") && eeThk.valid ? eeThk.value : thkMeas.thickness
+  const toDisplay = useCallback((v: number) => (units === "in" ? v / 25.4 : v), [units])
+  const unitLabel = units === "in" ? "in" : "mm"
+  const decimals = units === "in" ? 4 : 2
+  const rangeDec = units === "in" ? 2 : 0
+  // Velocity: m/s in metric, in/µs in imperial (1 m/s = 1/25400 in/µs)
+  const velDisplay = units === "in" ? material.velocity / 25400 : material.velocity
+  const velUnit = units === "in" ? "in/\u00B5s" : "m/s"
+  const velDec = units === "in" ? 4 : 0
+
+  const beamInfo = useMemo(() => ({
+    nearField: calculateNearField(transducer.elementSize, transducer.frequency, material.velocity),
+    beamSpread: calculateBeamSpread(transducer.elementSize, transducer.frequency, material.velocity),
+    wavelength: calculateWavelength(transducer.frequency, material.velocity),
+  }), [transducer.elementSize, transducer.frequency, material.velocity])
+
+  // =========================================================================
+  // CALIBRATION HELPERS
+  // =========================================================================
+
+  const calBlock = CAL_BLOCKS[calState.blockIdx] ?? CAL_BLOCKS[0]!
+
+  /** Resolve step index — -1 means last step */
+  function resolveStep(idx: number, block: CalBlock): number {
+    return idx < 0 ? block.steps.length - 1 : Math.min(idx, block.steps.length - 1)
+  }
+
+  /** Get thickness (mm) for a step index */
+  function stepThkMm(idx: number, block: CalBlock): number {
+    return block.steps[resolveStep(idx, block)]!.thicknessMm
+  }
+
+  /** Get the user-editable thickness (mm) for the current capture target */
+  function getCalEditableThk(): number {
+    const cs = calState
+    if (cs.mode === "do-zero") return cs.captureTarget === "thin" ? cs.zeroThinThk : cs.zeroThickThk
+    if (cs.mode === "cal-vel") return cs.velThk
+    if (cs.mode === "cal-zero") return cs.calZeroThk
+    return 0
+  }
+
+  /** Set the user-editable thickness (mm) for the current capture target */
+  function setCalEditableThk(thkMm: number) {
+    const cs = calState
+    const v = Math.max(0.01, thkMm)
+    if (cs.mode === "do-zero") {
+      if (cs.captureTarget === "thin") setCalState((s) => ({ ...s, zeroThinThk: v }))
+      else setCalState((s) => ({ ...s, zeroThickThk: v }))
+    } else if (cs.mode === "cal-vel") {
+      setCalState((s) => ({ ...s, velThk: v }))
+    } else if (cs.mode === "cal-zero") {
+      setCalState((s) => ({ ...s, calZeroThk: v }))
+    }
+  }
+
+  /** Get the currently active step index based on cal mode + captureTarget */
+  function getActiveStepIdx(): number | null {
+    if (!calActive || !calState.mode) return null
+    const block = CAL_BLOCKS[calState.blockIdx] ?? CAL_BLOCKS[0]!
+    if (calState.mode === "do-zero") {
+      return calState.captureTarget === "thin"
+        ? resolveStep(calState.zeroThinStep, block)
+        : resolveStep(calState.zeroThickStep, block)
+    }
+    if (calState.mode === "cal-vel") return resolveStep(calState.velStep, block)
+    if (calState.mode === "cal-zero") return resolveStep(calState.calZeroStep, block)
+    return calStepHighlight
+  }
+
+  /** Enter calibration mode */
+  function enterCalibration() {
+    const s = stateRef.current
+    preCalRef.current = {
+      thickness: s.material.thickness,
+      gateA: { ...s.gateA },
+      gain: s.signal.gain,
+      noiseFloor: s.signal.noiseFloor,
+    }
+    // Lower noise floor to simulate a real instrument (quieter baseline)
+    setSignal((sig) => ({ ...sig, noiseFloor: 0.005 }))
+    // Auto-set gain: aim for first backwall at ~80% FSH
+    // Estimate current first-backwall amplitude from the waveform
+    const dz = calculateDeadZone(transducer, effectiveVelocity)
+    const peaks = findEchoPeaks(waveform, dz.deadZoneUs, 0.02, transducer.frequency)
+    if (peaks.length > 0) {
+      const firstPeakAmp = peaks[0]!.amplitude // 0-1 rectified
+      if (firstPeakAmp > 0.01) {
+        // Target 80% FSH (0.8) — compute dB adjustment needed
+        const targetAmp = 0.80
+        const dbChange = 20 * Math.log10(targetAmp / firstPeakAmp)
+        const newGain = clamp(s.signal.gain + dbChange, 0, 110)
+        setSignal((sig) => ({ ...sig, gain: newGain, noiseFloor: 0.005 }))
+      }
+    }
+    setCalActive(true)
+    setCalState({ ...initialCalState(), mode: "select-block" })
+    setCalStepHighlight(null)
+    setActiveMenu(null)
+    setSetupSub(null)
+    setParamIdx(0)
+  }
+
+  /** Exit calibration, restore pre-cal state */
+  function exitCalibration() {
+    const saved = preCalRef.current
+    if (saved) {
+      setMaterial((m) => ({ ...m, thickness: saved.thickness }))
+      setGateA(saved.gateA)
+      setSignal((sig) => ({ ...sig, gain: saved.gain, noiseFloor: saved.noiseFloor }))
+    }
+    setCalActive(false)
+    setCalState(initialCalState())
+    setCalStepHighlight(null)
+    preCalRef.current = null
+  }
+
+  /** Apply calibration results to instrument */
+  function applyCalibration() {
+    const cs = calState
+    if (cs.computedVelocity != null) {
+      setMaterial((m) => ({ ...m, velocity: cs.computedVelocity! }))
+    }
+    if (cs.computedProbeDelay != null) {
+      setSignal((sig) => ({ ...sig, delay: cs.computedProbeDelay! }))
+    }
+    if (cs.computedZeroOffset != null) {
+      setZeroOffset(cs.computedZeroOffset)
+    }
+    // Restore pre-cal thickness, gate, gain, noiseFloor
+    const saved = preCalRef.current
+    if (saved) {
+      setMaterial((m) => ({ ...m, thickness: saved.thickness }))
+      setGateA(saved.gateA)
+      setSignal((sig) => ({
+        ...sig,
+        gain: saved.gain,
+        noiseFloor: saved.noiseFloor,
+        // Keep the delay if we computed one
+        ...(cs.computedProbeDelay != null ? { delay: cs.computedProbeDelay } : {}),
+      }))
+    }
+    setCalActive(false)
+    setCalState(initialCalState())
+    setCalStepHighlight(null)
+    preCalRef.current = null
+  }
+
+  /** Capture current gate A reading for the given target */
+  function calCapture() {
+    const cs = calState
+    const peakTime = gateAMeas.peakTime
+
+    if (cs.mode === "do-zero") {
+      if (cs.captureTarget === "thin") {
+        setCalState((s) => ({ ...s, zeroThinTOF: peakTime, captureTarget: "thick" }))
+      } else {
+        // Thick captured — compute two-point result using user-editable thicknesses
+        const t1 = cs.zeroThinThk
+        const t2 = cs.zeroThickThk
+        const tof1 = cs.zeroThinTOF!
+        const tof2 = peakTime
+        const result = calculateZeroOffsetTwoPoint(t1, tof1, t2, tof2)
+        setCalState((s) => ({
+          ...s,
+          zeroThickTOF: tof2,
+          computedProbeDelay: result.probeDelay,
+          computedVelocity: result.velocity,
+        }))
+      }
+    } else if (cs.mode === "cal-vel") {
+      const knownThk = cs.velThk
+      const probeDelay = cs.computedProbeDelay ?? 0
+      const result = calculateVelocitySinglePoint(knownThk, peakTime, probeDelay)
+      setCalState((s) => ({ ...s, velTOF: peakTime, computedVelocity: result.velocity }))
+    } else if (cs.mode === "cal-zero") {
+      const knownThk = cs.calZeroThk
+      const velocity = cs.computedVelocity ?? material.velocity
+      const result = calculateZeroOffsetSinglePoint(knownThk, peakTime, velocity)
+      setCalState((s) => ({ ...s, calZeroTOF: peakTime, computedZeroOffset: result.probeDelay }))
+    }
+  }
+
+  /** Handle calibration softkey press */
+  function handleCalSoftkey(idx: number) {
+    const cs = calState
+
+    if (cs.mode === "select-block") {
+      if (idx >= 0 && idx <= 2) setCalState((s) => ({ ...s, blockIdx: idx })) // 5-step / 4-step / TIPSEY
+      else if (idx === 4) { // DO ZERO
+        const block = CAL_BLOCKS[calState.blockIdx] ?? CAL_BLOCKS[0]!
+        setCalState((s) => ({
+          ...s,
+          mode: "do-zero",
+          captureTarget: "thin",
+          zeroThinStep: 0,
+          zeroThickStep: block.steps.length - 1,
+          zeroThinTOF: null,
+          zeroThickTOF: null,
+          zeroThinThk: block.steps[0]!.thicknessMm,
+          zeroThickThk: block.steps[block.steps.length - 1]!.thicknessMm,
+          recentAmplitudes: [],
+        }))
+      }
+      else if (idx === 6) exitCalibration() // EXIT
+    }
+
+    else if (cs.mode === "do-zero") {
+      if (idx === 0) setCalState((s) => ({ ...s, captureTarget: "thin" }))      // THIN
+      else if (idx === 1) setCalState((s) => ({ ...s, captureTarget: "thick" })) // THICK
+      else if (idx === 3) calCapture()                                            // CAPTURE
+      else if (idx === 5) { // ACCEPT → advance to CAL VEL
+        if (cs.computedProbeDelay != null) {
+          const block = CAL_BLOCKS[cs.blockIdx] ?? CAL_BLOCKS[0]!
+          const lastStep = block.steps[block.steps.length - 1]!
+          setCalState((s) => ({
+            ...s,
+            mode: "cal-vel",
+            velStep: block.steps.length - 1,
+            velTOF: null,
+            velThk: lastStep.thicknessMm,
+            captureTarget: "vel",
+            recentAmplitudes: [],
+          }))
+        }
+      }
+      else if (idx === 6) setCalState((s) => ({ ...s, mode: "select-block" })) // BACK
+    }
+
+    else if (cs.mode === "cal-vel") {
+      if (idx === 0) { // STEP cycle
+        const block = CAL_BLOCKS[cs.blockIdx] ?? CAL_BLOCKS[0]!
+        const nextStep = (resolveStep(cs.velStep, block) + 1) % block.steps.length
+        setCalState((s) => ({
+          ...s,
+          velStep: nextStep,
+          velTOF: null,
+          velThk: block.steps[nextStep]!.thicknessMm,
+          recentAmplitudes: [],
+        }))
+      }
+      else if (idx === 3) calCapture() // CAPTURE
+      else if (idx === 5) { // ACCEPT → advance to CAL ZERO
+        if (cs.computedVelocity != null) {
+          const block = CAL_BLOCKS[cs.blockIdx] ?? CAL_BLOCKS[0]!
+          setCalState((s) => ({
+            ...s,
+            mode: "cal-zero",
+            calZeroStep: 0,
+            calZeroTOF: null,
+            calZeroThk: block.steps[0]!.thicknessMm,
+            captureTarget: "zero",
+            recentAmplitudes: [],
+          }))
+        }
+      }
+      else if (idx === 6) setCalState((s) => ({ ...s, mode: "do-zero" })) // BACK
+    }
+
+    else if (cs.mode === "cal-zero") {
+      if (idx === 0) { // STEP cycle
+        const block = CAL_BLOCKS[cs.blockIdx] ?? CAL_BLOCKS[0]!
+        const nextStep = (resolveStep(cs.calZeroStep, block) + 1) % block.steps.length
+        setCalState((s) => ({
+          ...s,
+          calZeroStep: nextStep,
+          calZeroTOF: null,
+          calZeroThk: block.steps[nextStep]!.thicknessMm,
+          recentAmplitudes: [],
+        }))
+      }
+      else if (idx === 3) calCapture() // CAPTURE
+      else if (idx === 5) { // ACCEPT → done
+        if (cs.computedZeroOffset != null) {
+          setCalState((s) => ({ ...s, mode: "done" }))
+        }
+      }
+      else if (idx === 6) setCalState((s) => ({ ...s, mode: "cal-vel" })) // BACK
+    }
+
+    else if (cs.mode === "done") {
+      if (idx === 3) applyCalibration()                                              // APPLY
+      else if (idx === 5) setCalState({ ...initialCalState(), mode: "select-block" }) // REDO
+      else if (idx === 6) exitCalibration()                                           // EXIT
+    }
+  }
+
+  // Keep refs for keyboard handler and doAdjust (avoids stale closure)
+  const enterCalibrationRef = useRef(enterCalibration)
+  enterCalibrationRef.current = enterCalibration
+  const handleCalSoftkeyRef = useRef(handleCalSoftkey)
+  handleCalSoftkeyRef.current = handleCalSoftkey
+  const getCalEditableThkRef = useRef(getCalEditableThk)
+  getCalEditableThkRef.current = getCalEditableThk
+  const setCalEditableThkRef = useRef(setCalEditableThk)
+  setCalEditableThkRef.current = setCalEditableThk
+
+  /** Get softkey labels for calibration mode */
+  function getCalSoftkeyLabels(): string[] {
+    const mode = calState.mode
+    if (mode === "select-block") return ["5-STEP", "4-STEP", "TIPSEY", "", "DO ZERO", "", "EXIT"]
+    if (mode === "do-zero") return ["THIN", "THICK", "", "CAPTURE", "", calState.computedProbeDelay != null ? "ACCEPT" : "", "BACK"]
+    if (mode === "cal-vel") return ["STEP", "", "", "CAPTURE", "", calState.velTOF != null ? "ACCEPT" : "", "BACK"]
+    if (mode === "cal-zero") return ["STEP", "", "", "CAPTURE", "", calState.calZeroTOF != null ? "ACCEPT" : "", "BACK"]
+    if (mode === "done") return ["", "", "", "APPLY", "", "REDO", "EXIT"]
+    return ["", "", "", "", "", "", "EXIT"]
+  }
+
+  /** Get instruction text for current calibration step */
+  function getCalInstruction(): string {
+    const cs = calState
+
+    if (cs.mode === "select-block") return "Select a calibration block, then press DO ZERO to begin."
+
+    if (cs.mode === "do-zero") {
+      if (cs.captureTarget === "thin") {
+        return cs.zeroThinTOF == null
+          ? "Couple probe on THIN step. \u2191\u2193 select step, \u2190\u2192 fine-tune thickness. Press CAPTURE when stable."
+          : "Thin captured. Press THICK to switch, or recapture."
+      }
+      return cs.zeroThickTOF == null
+        ? "Couple probe on THICK step. \u2191\u2193 select step, \u2190\u2192 fine-tune thickness. Press CAPTURE when stable."
+        : "Both captured. Press ACCEPT to compute probe delay."
+    }
+
+    if (cs.mode === "cal-vel") {
+      return cs.velTOF == null
+        ? "Couple probe on step. \u2191\u2193 select step, \u2190\u2192 fine-tune thickness. Press CAPTURE to calibrate velocity."
+        : "Velocity refined. Press ACCEPT to continue."
+    }
+
+    if (cs.mode === "cal-zero") {
+      return cs.calZeroTOF == null
+        ? "Couple probe on step. \u2191\u2193 select step, \u2190\u2192 fine-tune thickness. Press CAPTURE for zero offset."
+        : "Zero offset computed. Press ACCEPT to finish."
+    }
+
+    if (cs.mode === "done") return "Calibration complete. Press APPLY to save, REDO to repeat, or EXIT to discard."
+
+    return ""
+  }
+
+  /** Echo stability status derived from calState.recentAmplitudes */
+  const echoStability = useMemo(() => {
+    if (!calActive) return { captured: false, stable: false, averageAmplitude: 0 }
+    return isEchoCaptured(calState.recentAmplitudes, 20, 5, 10)
+  }, [calActive, calState.recentAmplitudes])
+
+  // =========================================================================
+  // EFFECTS
+  // =========================================================================
+
+  // PRF-based update timer
+  useEffect(() => {
+    if (frozen) return
+    const interval = setInterval(() => setUpdateKey((k) => k + 1), (1000 / signal.prf) * 50)
+    return () => clearInterval(interval)
+  }, [frozen, signal.prf])
+
+  // Echo stability tracking for calibration
+  useEffect(() => {
+    if (!calActive || !calState.mode || calState.mode === "select-block" || calState.mode === "done") return
+    const amp = gateAMeas.peakAmplitude
+    setCalState((s) => ({
+      ...s,
+      recentAmplitudes: [...s.recentAmplitudes.slice(-9), amp],
+    }))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calActive, calState.mode, gateAMeas.peakAmplitude])
+
+  // Gate auto-position for calibration (does NOT override material.thickness)
+  // The A-scan stays on the real workpiece; the gate positions to where the
+  // backwall echo is expected for the user-entered thickness.
+  useEffect(() => {
+    if (!calActive || !calState.mode || calState.mode === "select-block" || calState.mode === "done") return
+
+    // Read user-editable thickness for the current target
+    let thkMm: number
+    if (calState.mode === "do-zero") {
+      thkMm = calState.captureTarget === "thin" ? calState.zeroThinThk : calState.zeroThickThk
+    } else if (calState.mode === "cal-vel") {
+      thkMm = calState.velThk
+    } else if (calState.mode === "cal-zero") {
+      thkMm = calState.calZeroThk
+    } else {
+      thkMm = 10
+    }
+
+    const probeDelay = calState.computedProbeDelay ?? 0
+    const velocity = calState.computedVelocity ?? material.velocity
+    const gate = suggestGatePosition(thkMm, velocity, probeDelay)
+    // Use first-crossing mode during calibration to lock onto first echo, not max
+    setGateA({ enabled: true, start: gate.start, width: gate.width, threshold: GATE_THRESHOLD, mode: "first-crossing" })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calActive, calState.mode, calState.captureTarget, calState.blockIdx,
+      calState.zeroThinThk, calState.zeroThickThk, calState.velThk, calState.calZeroThk,
+      calState.zeroThinStep, calState.zeroThickStep, calState.velStep, calState.calZeroStep])
+
+  // Sync material.thickness to cal step so echoes appear at the right position
+  useEffect(() => {
+    if (!calActive || !calState.mode || calState.mode === "select-block" || calState.mode === "done") return
+
+    let thkMm: number
+    if (calState.mode === "do-zero") {
+      thkMm = calState.captureTarget === "thin" ? calState.zeroThinThk : calState.zeroThickThk
+    } else if (calState.mode === "cal-vel") {
+      thkMm = calState.velThk
+    } else if (calState.mode === "cal-zero") {
+      thkMm = calState.calZeroThk
+    } else {
+      return
+    }
+
+    setMaterial((m) => ({ ...m, thickness: thkMm }))
+    // Auto-adjust range if echo would be off-screen
+    setSignal((sig) => {
+      const minRange = thkMm * 2.5
+      return sig.range < minRange ? { ...sig, range: Math.ceil(minRange / 10) * 10 } : sig
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calActive, calState.mode, calState.captureTarget,
+      calState.zeroThinThk, calState.zeroThickThk, calState.velThk, calState.calZeroThk])
+
+  // Auto-gate tracking effect
+  useEffect(() => {
+    if (frozen || measMode === "manual-ee" || calActive) return
+
+    const dz = calculateDeadZone(transducer, effectiveVelocity)
+    const peaks = findEchoPeaks(waveform, dz.deadZoneUs, MIN_PEAK, transducer.frequency)
+    const result = computeAutoGates(
+      peaks,
+      measMode,
+      lastGateARef.current,
+      lastGateBRef.current,
+      echoLostCounterRef.current,
+    )
+
+    if (result.gateA) {
+      lastGateARef.current = result.gateA
+      echoLostCounterRef.current = 0
+      setGateA({ enabled: true, start: result.gateA.start, width: result.gateA.width, threshold: GATE_THRESHOLD, mode: "peak" })
+    } else {
+      echoLostCounterRef.current++
+    }
+
+    if (measMode === "auto-ee") {
+      if (result.gateB) {
+        lastGateBRef.current = result.gateB
+        setGateB({ enabled: true, start: result.gateB.start, width: result.gateB.width, threshold: GATE_THRESHOLD, mode: "peak" })
+      } else {
+        // Keep gate B enabled but at last position if we still have it
+        if (lastGateBRef.current && echoLostCounterRef.current < MAX_LOST_CYCLES) {
+          setGateB((g) => ({ ...g, enabled: true }))
+        }
+      }
+    } else {
+      // P-E mode: disable gate B
+      setGateB((g) => ({ ...g, enabled: false }))
+    }
+  }, [waveform, measMode, frozen, transducer, effectiveVelocity, calActive])
+
+  // Mode-switch reset effect
+  useEffect(() => {
+    lastGateARef.current = null
+    lastGateBRef.current = null
+    echoLostCounterRef.current = 0
+
+    if (measMode === "manual-ee") {
+      // Initialize gates at reasonable positions for manual mode
+      setGateA({ enabled: true, start: 2, width: 10, threshold: GATE_THRESHOLD, mode: "peak" })
+      setGateB({ enabled: true, start: 15, width: 10, threshold: GATE_THRESHOLD, mode: "peak" })
+    } else if (measMode === "pe") {
+      setGateB((g) => ({ ...g, enabled: false }))
+    }
+    // auto-ee gates will be set by the auto-gate effect
+  }, [measMode])
+
+  // =========================================================================
+  // PARAMETER ADJUSTMENT (uses refs for fresh state)
+  // =========================================================================
+
+  const doAdjust = useCallback((dir: number, fine: boolean) => {
+    const s = stateRef.current
+    const step = fine ? 0.1 : 1
+
+    // Direct GAIN mode - always accessible
+    if (s.activeMenu === "GAIN") {
+      setSignal((sig) => ({ ...sig, gain: clamp(sig.gain + dir * (fine ? 0.5 : 2), 0, 110) }))
+      return
+    }
+
+    // Direct RANGE mode (steps are in display units: mm or inches)
+    if (s.activeMenu === "RANGE") {
+      const inInch = s.units === "in"
+      const rangeStep = inInch ? (fine ? 2.54 : 25.4) : (fine ? 1 : 10) // 0.1"/1" or 1mm/10mm
+      setSignal((sig) => ({ ...sig, range: clamp(sig.range + dir * rangeStep, 1, 2000) }))
+      return
+    }
+
+    if (s.activeMenu === "PULSER") {
+      const idx = s.paramIdx
+      if (idx === 0) setSignal((sig) => ({ ...sig, pulserMode: sig.pulserMode === "spike" ? "square-wave" : "spike" }))
+      else if (idx === 1) setSignal((sig) => ({ ...sig, pulserVoltage: clamp((sig.pulserVoltage ?? 200) + dir * 100, 100, 400) }))
+      else if (idx === 2) {
+        const energies: SignalConfig["pulserEnergy"][] = ["low", "medium", "high"]
+        setSignal((sig) => {
+          const i = energies.indexOf(sig.pulserEnergy)
+          return { ...sig, pulserEnergy: energies[clamp(i + dir, 0, 2)]! }
+        })
+      }
+      else if (idx === 3) setTransducer((t) => ({ ...t, damping: clamp(t.damping + dir * 0.05, 0, 1) }))
+      else if (idx === 4) setSignal((sig) => ({ ...sig, prf: clamp(sig.prf + dir * (fine ? 10 : 100), 50, 5000) }))
+      else if (idx === 5) setSignal((sig) => ({ ...sig, pulserImpedance: sig.pulserImpedance === 50 ? 75 : 50 }))
+      return
+    }
+
+    if (s.activeMenu === "RCVR") {
+      const idx = s.paramIdx
+      if (idx === 0) {
+        const rects: SignalConfig["rectification"][] = ["rf", "half-wave", "full-wave"]
+        setSignal((sig) => {
+          const i = rects.indexOf(sig.rectification)
+          return { ...sig, rectification: rects[clamp(i + dir, 0, 2)]! }
+        })
+      }
+      else if (idx === 1) {
+        const filters = ["off", "broadband", "1-5mhz", "2-10mhz", "5-15mhz"]
+        setSignal((sig) => {
+          const i = filters.indexOf(sig.filter ?? "broadband")
+          return { ...sig, filter: filters[clamp(i + dir, 0, filters.length - 1)] }
+        })
+      }
+      else if (idx === 2) setSignal((sig) => ({ ...sig, filterLow: clamp((sig.filterLow ?? 1) + dir * (fine ? 0.1 : 0.5), 0.1, 20) }))
+      else if (idx === 3) setSignal((sig) => ({ ...sig, filterHigh: clamp((sig.filterHigh ?? 10) + dir * (fine ? 0.1 : 0.5), 0.5, 25) }))
+      else if (idx === 4) setSignal((sig) => ({ ...sig, reject: clamp((sig.reject ?? 0) + dir * step, 0, 80) }))
+      else if (idx === 5) setSignal((sig) => ({ ...sig, noiseFloor: clamp(sig.noiseFloor + dir * 0.005, 0, 0.1) }))
+      return
+    }
+
+    if (s.activeMenu === "BEAM") {
+      const idx = s.paramIdx
+      if (idx === 0) setTransducer((t) => ({ ...t, frequency: clamp(t.frequency + dir * (fine ? 0.1 : 0.5), 0.5, 25) }))
+      else if (idx === 1) setTransducer((t) => ({ ...t, elementSize: clamp(t.elementSize + dir * (fine ? 0.5 : 1), 1, 50) }))
+      else if (idx === 2) {
+        const bws: TransducerConfig["bandwidth"][] = ["narrow", "medium", "wide"]
+        setTransducer((t) => {
+          const i = bws.indexOf(t.bandwidth)
+          return { ...t, bandwidth: bws[clamp(i + dir, 0, 2)]! }
+        })
+      }
+      else if (idx === 3) setTransducer((t) => ({ ...t, waveMode: t.waveMode === "longitudinal" ? "shear" : "longitudinal" }))
+      return
+    }
+
+    // Manual E-E gate parameter adjustment
+    if (s.activeMenu === "MEAS" && s.measMode === "manual-ee") {
+      const idx = s.paramIdx
+      const gStep = fine ? 0.1 : 1
+      if (idx === 0) setGateA((g) => ({ ...g, start: clamp(g.start + dir * gStep, 0, 500) }))
+      else if (idx === 1) setGateA((g) => ({ ...g, width: clamp(g.width + dir * gStep, MIN_GATE_WIDTH, 200) }))
+      else if (idx === 2) setGateA((g) => ({ ...g, threshold: clamp(g.threshold + dir * (fine ? 1 : 5), 1, 95) }))
+      else if (idx === 3) setGateB((g) => ({ ...g, start: clamp(g.start + dir * gStep, 0, 500) }))
+      else if (idx === 4) setGateB((g) => ({ ...g, width: clamp(g.width + dir * gStep, MIN_GATE_WIDTH, 200) }))
+      else if (idx === 5) setGateB((g) => ({ ...g, threshold: clamp(g.threshold + dir * (fine ? 1 : 5), 1, 95) }))
+      return
+    }
+
+    if (s.activeMenu === "SETUP") {
+      if (s.setupSub === "material") {
+        const idx = s.paramIdx
+        if (idx === 0) {
+          const newIdx = clamp(s.materialPresetIdx + dir, 0, MATERIAL_PRESETS.length - 1)
+          setMaterialPresetIdx(newIdx)
+          const p = MATERIAL_PRESETS[newIdx]!
+          setMaterial((m) => ({ ...m, velocity: p.velocity, attenuation: p.attenuation }))
+        }
+        else if (idx === 1) setMaterial((m) => ({ ...m, velocity: clamp(m.velocity + dir * (fine ? 1 : 10), 500, 15000) }))
+        else if (idx === 2) {
+          const tStep = s.units === "in" ? (fine ? 0.001 * 25.4 : 0.01 * 25.4) : (fine ? 0.01 : 0.1)
+          setMaterial((m) => ({ ...m, thickness: clamp(m.thickness + dir * tStep, 0.1, 999) }))
+        }
+        else if (idx === 3) setMaterial((m) => ({ ...m, attenuation: clamp(m.attenuation + dir * 0.005, 0, 5) }))
+        else if (idx === 4) setMaterial((m) => ({ ...m, temperature: clamp((m.temperature ?? 20) + dir * (fine ? 1 : 5), -40, 400) }))
+      }
+      else if (s.setupSub === "probe") {
+        const idx = s.paramIdx
+        if (idx === 0) {
+          const newIdx = clamp(s.probePresetIdx + dir, 0, TRANSDUCER_PRESETS.length - 1)
+          setProbePresetIdx(newIdx)
+          const p = TRANSDUCER_PRESETS[newIdx]!
+          setTransducer((t) => ({ ...t, ...p.config }))
+          // Dual element → FULL rectification, single element → RF (per 39DL PLUS behavior)
+          setSignal((sig) => ({ ...sig, rectification: p.isDual ? "full-wave" : "rf" }))
+        }
+      }
+      else if (s.setupSub === "calibration") {
+        const idx = s.paramIdx
+        // Index 0 = "Start Cal Wizard" — pressing Right activates it
+        if (idx === 0 && dir === 1) { enterCalibrationRef.current(); return }
+        if (idx === 1) {
+          const zStep = s.units === "in" ? (fine ? 0.001 * 25.4 : 0.01 * 25.4) : (fine ? 0.01 : 0.1)
+          setZeroOffset((z) => clamp(z + dir * zStep, -10, 10))
+        }
+        else if (idx === 2) setMaterial((m) => ({ ...m, velocity: clamp(m.velocity + dir * (fine ? 1 : 10), 500, 15000) }))
+        else if (idx === 3) {
+          const rStep = s.units === "in" ? (fine ? 2.54 : 25.4) : (fine ? 1 : 10)
+          setSignal((sig) => ({ ...sig, range: clamp(sig.range + dir * rStep, 1, 2000) }))
+        }
+        else if (idx === 4) setSignal((sig) => ({ ...sig, delay: clamp(sig.delay + dir * (fine ? 0.01 : 0.1), 0, 50) }))
+      }
+      else if (s.setupSub === "units") {
+        if (s.paramIdx === 0) setUnits((u) => (u === "mm" ? "in" : "mm"))
+      }
+      else if (s.setupSub === "display") {
+        const idx = s.paramIdx
+        if (idx === 0) setFrozen((f) => !f)
+        else if (idx === 1) {
+          const modes: SignalConfig["displayMode"][] = ["normal", "peak-memory", "peak-envelope", "fill"]
+          setSignal((sig) => {
+            const i = modes.indexOf(sig.displayMode ?? "normal")
+            return { ...sig, displayMode: modes[clamp(i + dir, 0, modes.length - 1)] }
+          })
+        }
+      }
+    }
+  }, [])
+
+  // =========================================================================
+  // KEYBOARD (uses refs - no stale closures)
+  // =========================================================================
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const s = stateRef.current
+
+      // Calibration mode intercepts all keys
+      if (s.calActive) {
+        e.preventDefault()
+        if (e.key === "Escape") { exitCalibration(); return }
+        if (e.key === "f" || e.key === "F") { setFrozen((f) => !f); return }
+        if (e.key === "g") { setSignal((sig) => ({ ...sig, gain: clamp(sig.gain - 2, 0, 110) })); return }
+        if (e.key === "G") { setSignal((sig) => ({ ...sig, gain: clamp(sig.gain + 2, 0, 110) })); return }
+        // Left/Right: adjust editable thickness for active cal step
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          const dir = e.key === "ArrowRight" ? 1 : -1
+          const step = e.shiftKey ? 0.01 : 0.1 // mm; fine with Shift
+          const cur = getCalEditableThkRef.current()
+          if (cur > 0) setCalEditableThkRef.current(cur + dir * step)
+          return
+        }
+        // Up/Down: cycle step selection for the current capture target
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          const block = CAL_BLOCKS[s.calState.blockIdx] ?? CAL_BLOCKS[0]!
+          const dir = e.key === "ArrowDown" ? 1 : -1
+          const maxIdx = block.steps.length - 1
+          if (s.calState.mode === "do-zero") {
+            if (s.calState.captureTarget === "thin") {
+              setCalState((st) => {
+                const newIdx = clamp(resolveStep(st.zeroThinStep, block) + dir, 0, maxIdx)
+                return { ...st, zeroThinStep: newIdx, zeroThinThk: block.steps[newIdx]!.thicknessMm, zeroThinTOF: null }
+              })
+            } else {
+              setCalState((st) => {
+                const newIdx = clamp(resolveStep(st.zeroThickStep, block) + dir, 0, maxIdx)
+                return { ...st, zeroThickStep: newIdx, zeroThickThk: block.steps[newIdx]!.thicknessMm, zeroThickTOF: null }
+              })
+            }
+          } else if (s.calState.mode === "cal-vel") {
+            setCalState((st) => {
+              const newIdx = clamp(resolveStep(st.velStep, block) + dir, 0, maxIdx)
+              return { ...st, velStep: newIdx, velThk: block.steps[newIdx]!.thicknessMm, velTOF: null, recentAmplitudes: [] }
+            })
+          } else if (s.calState.mode === "cal-zero") {
+            setCalState((st) => {
+              const newIdx = clamp(resolveStep(st.calZeroStep, block) + dir, 0, maxIdx)
+              return { ...st, calZeroStep: newIdx, calZeroThk: block.steps[newIdx]!.thicknessMm, calZeroTOF: null, recentAmplitudes: [] }
+            })
+          } else {
+            setCalStepHighlight((h) => h == null ? 0 : clamp(h + dir, 0, maxIdx))
+          }
+          return
+        }
+        if (e.key >= "1" && e.key <= "7") {
+          handleCalSoftkeyRef.current(parseInt(e.key) - 1)
+          return
+        }
+        return // swallow all other keys
+      }
+
+      if (e.key === "Escape") {
+        e.preventDefault()
+        if (s.setupSub) { setSetupSub(null); setParamIdx(0) }
+        else if (s.activeMenu) { setActiveMenu(null); setParamIdx(0) }
+        return
+      }
+      if (e.key === "f" || e.key === "F") { setFrozen((f) => !f); return }
+
+      // Quick gain: G key adjusts gain without opening a menu
+      if (e.key === "g") { setSignal((sig) => ({ ...sig, gain: clamp(sig.gain - 2, 0, 110) })); return }
+      if (e.key === "G") { setSignal((sig) => ({ ...sig, gain: clamp(sig.gain + 2, 0, 110) })); return }
+
+      if (e.key === "ArrowUp") { e.preventDefault(); setParamIdx((i) => Math.max(0, i - 1)); return }
+      if (e.key === "ArrowDown") { e.preventDefault(); setParamIdx((i) => i + 1); return }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault()
+        doAdjust(e.key === "ArrowRight" ? 1 : -1, e.shiftKey)
+        return
+      }
+      if (e.key >= "1" && e.key <= "7") {
+        e.preventDefault()
+        handleSoftkeyByRef(parseInt(e.key) - 1)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [doAdjust])
+
+  // =========================================================================
+  // MENU NAVIGATION
+  // =========================================================================
+
+  function handleMeasSelect(idx: number, closeMenu: boolean) {
+    const modes: MeasMode[] = ["pe", "auto-ee", "manual-ee"]
+    if (idx < modes.length) {
+      setMeasMode(modes[idx]!)
+      setParamIdx(0)
+      if (closeMenu) setActiveMenu(null)
+    }
+  }
+
+  function handleSoftkeyByRef(idx: number) {
+    const s = stateRef.current
+    if (!s.activeMenu) {
+      const menus: TopMenu[] = ["GAIN", "RANGE", "PULSER", "RCVR", "BEAM", "MEAS", "SETUP"]
+      setActiveMenu(menus[idx] ?? null)
+      setParamIdx(0)
+      setSetupSub(null)
+      return
+    }
+    if (s.activeMenu === "MEAS") {
+      // P-E and Auto E-E close the menu; Manual E-E keeps it open for gate params
+      const modes: MeasMode[] = ["pe", "auto-ee", "manual-ee"]
+      if (idx < modes.length) {
+        const selected = modes[idx]!
+        handleMeasSelect(idx, selected !== "manual-ee")
+      }
+      return
+    }
+    if (s.activeMenu === "SETUP") {
+      const subs: SetupSub[] = ["material", "probe", "calibration", "units", "display"]
+      if (idx < subs.length) { setSetupSub(subs[idx]!); setParamIdx(0) }
+      return
+    }
+    // GAIN, RANGE, PULSER, RCVR, BEAM: switch between top-level menus
+    const menus: TopMenu[] = ["GAIN", "RANGE", "PULSER", "RCVR", "BEAM", "MEAS", "SETUP"]
+    const newMenu = menus[idx] ?? null
+    if (newMenu === s.activeMenu) {
+      setActiveMenu(null); setParamIdx(0)
+    } else {
+      setActiveMenu(newMenu); setParamIdx(0); setSetupSub(null)
+    }
+  }
+
+  function handleSoftkey(idx: number) {
+    if (!activeMenu) {
+      const menus: TopMenu[] = ["GAIN", "RANGE", "PULSER", "RCVR", "BEAM", "MEAS", "SETUP"]
+      setActiveMenu(menus[idx] ?? null)
+      setParamIdx(0)
+      setSetupSub(null)
+      return
+    }
+    if (activeMenu === "MEAS") {
+      const modes: MeasMode[] = ["pe", "auto-ee", "manual-ee"]
+      if (idx < modes.length) {
+        const selected = modes[idx]!
+        handleMeasSelect(idx, selected !== "manual-ee")
+      }
+      return
+    }
+    if (activeMenu === "SETUP") {
+      const subs: SetupSub[] = ["material", "probe", "calibration", "units", "display"]
+      if (idx < subs.length) { setSetupSub(subs[idx]!); setParamIdx(0) }
+      return
+    }
+    // GAIN, RANGE, PULSER, RCVR, BEAM: switch between top-level menus
+    const menus: TopMenu[] = ["GAIN", "RANGE", "PULSER", "RCVR", "BEAM", "MEAS", "SETUP"]
+    const newMenu = menus[idx] ?? null
+    if (newMenu === activeMenu) {
+      setActiveMenu(null); setParamIdx(0)
+    } else {
+      setActiveMenu(newMenu); setParamIdx(0); setSetupSub(null)
+    }
+  }
+
+  // =========================================================================
+  // SOFTKEY LABELS
+  // =========================================================================
+
+  function getSoftkeyLabels(): string[] {
+    if (!activeMenu) return ["GAIN", "RANGE", "PULSER", "RCVR", "BEAM", "MEAS", "SETUP"]
+    if (activeMenu === "MEAS") return ["P-E", "A-E-E", "M-E-E"]
+    if (activeMenu === "SETUP") return ["Matl", "Probe", "Cal", "Units", "Display"]
+    // GAIN, RANGE, PULSER, RCVR, BEAM: show top-level menus so user can switch
+    return ["GAIN", "RANGE", "PULSER", "RCVR", "BEAM", "MEAS", "SETUP"]
+  }
+
+  function getActiveSoftkeyIdx(): number {
+    if (!activeMenu) return -1
+    if (activeMenu === "MEAS") {
+      const modes: MeasMode[] = ["pe", "auto-ee", "manual-ee"]
+      return modes.indexOf(measMode)
+    }
+    if (activeMenu === "SETUP") {
+      const subs: SetupSub[] = ["material", "probe", "calibration", "units", "display"]
+      return setupSub ? subs.indexOf(setupSub) : -1
+    }
+    const menus: TopMenu[] = ["GAIN", "RANGE", "PULSER", "RCVR", "BEAM", "MEAS", "SETUP"]
+    return menus.indexOf(activeMenu)
+  }
+
+  // =========================================================================
+  // PARAMETER DISPLAY
+  // =========================================================================
+
+  interface Param { label: string; value: string; unit?: string }
+
+  function getParams(): Param[] {
+    // GAIN: single-param quick-access
+    if (activeMenu === "GAIN") {
+      return [{ label: "Gain", value: fmt(signal.gain, 1), unit: "dB" }]
+    }
+    if (activeMenu === "RANGE") {
+      return [{ label: "Range", value: fmt(toDisplay(signal.range), rangeDec), unit: unitLabel }]
+    }
+    if (activeMenu === "PULSER") {
+      return [
+        { label: "Pulser Mode", value: (signal.pulserMode ?? "spike").toUpperCase() },
+        { label: "Voltage", value: fmt(signal.pulserVoltage ?? 200, 0), unit: "V" },
+        { label: "Energy", value: signal.pulserEnergy.toUpperCase() },
+        { label: "Damping", value: fmt(transducer.damping * 100, 0), unit: "%" },
+        { label: "PRF", value: fmt(signal.prf, 0), unit: "Hz" },
+        { label: "Impedance", value: fmt(signal.pulserImpedance ?? 50, 0), unit: "\u03A9" },
+      ]
+    }
+    if (activeMenu === "RCVR") {
+      return [
+        { label: "Rectification", value: signal.rectification === "rf" ? "RF" : signal.rectification === "half-wave" ? "HALF+" : "FULL" },
+        { label: "Filter", value: (signal.filter ?? "broadband").toUpperCase() },
+        { label: "Filter Low", value: fmt(signal.filterLow ?? 1, 1), unit: "MHz" },
+        { label: "Filter High", value: fmt(signal.filterHigh ?? 10, 1), unit: "MHz" },
+        { label: "Reject", value: fmt(signal.reject ?? 0, 0), unit: "%" },
+        { label: "Noise Floor", value: fmt(signal.noiseFloor * 100, 1), unit: "%" },
+      ]
+    }
+    if (activeMenu === "BEAM") {
+      return [
+        { label: "Frequency", value: fmt(transducer.frequency, 2), unit: "MHz" },
+        { label: "Element Size", value: fmt(toDisplay(transducer.elementSize), units === "in" ? 3 : 1), unit: unitLabel },
+        { label: "Bandwidth", value: transducer.bandwidth.toUpperCase() },
+        { label: "Wave Mode", value: transducer.waveMode === "longitudinal" ? "LONG" : "SHEAR" },
+        { label: "Near Field", value: fmt(toDisplay(beamInfo.nearField), units === "in" ? 3 : 1), unit: unitLabel },
+        { label: "Beam Spread", value: fmt(beamInfo.beamSpread, 1), unit: "\u00B0" },
+        { label: "Wavelength", value: fmt(toDisplay(beamInfo.wavelength), units === "in" ? 4 : 2), unit: unitLabel },
+      ]
+    }
+    if (activeMenu === "MEAS" && measMode === "manual-ee") {
+      return [
+        { label: "Gate A Start", value: fmt(gateA.start, 1), unit: "\u00B5s" },
+        { label: "Gate A Width", value: fmt(gateA.width, 1), unit: "\u00B5s" },
+        { label: "Gate A Thresh", value: fmt(gateA.threshold, 0), unit: "%" },
+        { label: "Gate B Start", value: fmt(gateB.start, 1), unit: "\u00B5s" },
+        { label: "Gate B Width", value: fmt(gateB.width, 1), unit: "\u00B5s" },
+        { label: "Gate B Thresh", value: fmt(gateB.threshold, 0), unit: "%" },
+      ]
+    }
+    if (activeMenu === "SETUP") {
+      if (setupSub === "material") {
+        return [
+          { label: "Material", value: MATERIAL_PRESETS[materialPresetIdx]?.name ?? "Custom" },
+          { label: "Velocity", value: fmt(velDisplay, velDec), unit: velUnit },
+          { label: "Thickness", value: fmt(toDisplay(material.thickness), decimals), unit: unitLabel },
+          { label: "Attenuation", value: fmt(units === "in" ? material.attenuation * 25.4 : material.attenuation, 3), unit: units === "in" ? "dB/in" : "dB/mm" },
+          { label: "Temperature", value: fmt(material.temperature ?? 20, 0), unit: "\u00B0C" },
+        ]
+      }
+      if (setupSub === "probe") {
+        return [
+          { label: "Probe Preset", value: TRANSDUCER_PRESETS[probePresetIdx]?.name ?? "Custom" },
+        ]
+      }
+      if (setupSub === "calibration") {
+        return [
+          { label: "Start Cal Wizard", value: "PRESS \u25B6" },
+          { label: "Zero Offset", value: fmt(toDisplay(zeroOffset), decimals), unit: unitLabel },
+          { label: "Velocity Cal", value: fmt(velDisplay, velDec), unit: velUnit },
+          { label: "Range", value: fmt(toDisplay(signal.range), rangeDec), unit: unitLabel },
+          { label: "Delay", value: fmt(signal.delay, 2), unit: "\u00B5s" },
+        ]
+      }
+      if (setupSub === "units") {
+        return [{ label: "Length Units", value: units === "mm" ? "Metric (mm)" : "Imperial (in)" }]
+      }
+      if (setupSub === "display") {
+        return [
+          { label: "Freeze", value: frozen ? "ON" : "OFF" },
+          { label: "Display Mode", value: (signal.displayMode ?? "normal").toUpperCase() },
+        ]
+      }
+    }
+    return []
+  }
+
+  const params = getParams()
+  const softkeyLabels = calActive ? getCalSoftkeyLabels() : getSoftkeyLabels()
+  const activeSoftkeyIdx = calActive
+    ? (calState.mode === "select-block" ? calState.blockIdx : -1)
+    : getActiveSoftkeyIdx()
+  const menuOpen = activeMenu !== null
+  const showParams = !calActive && menuOpen && params.length > 0
+
+  // Breadcrumb
+  const breadcrumb = !activeMenu ? "" : setupSub ? `SETUP > ${setupSub.toUpperCase()}` : activeMenu
+
+  // Calibration panel derived values
+  const calModeLabel: Record<string, string> = {
+    "select-block": "SELECT BLOCK",
+    "do-zero": "DO ZERO",
+    "cal-vel": "CAL VEL",
+    "cal-zero": "CAL ZERO",
+    "done": "COMPLETE",
+  }
+  const activeStepIdx = getActiveStepIdx()
+
+  // =========================================================================
+  // RENDER
+  // =========================================================================
+
+  return (
+    <div className="flex flex-col h-full bg-[var(--inst-bg)] text-[var(--inst-text)] font-mono select-none overflow-hidden">
+
+      {/* ===== STATUS BAR (auto transducer + material) ===== */}
+      <div className="flex-shrink-0 flex items-center justify-between px-3 py-1.5 bg-[var(--inst-bg-alt)] border-b border-[var(--inst-border)] text-[11px]">
+        <div className="flex items-center gap-2">
+          <span className="font-bold text-[var(--inst-accent)] text-base tracking-wider">38DL+</span>
+          <div className="h-4 w-px bg-[var(--inst-tag-bg)]" />
+          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--inst-badge-bg)]">
+            <span className="text-[var(--inst-text-muted)]">Probe:</span>
+            <span className="text-[var(--inst-text-secondary)] font-bold">{TRANSDUCER_PRESETS[probePresetIdx]?.name ?? "Custom"}</span>
+            <span className={`text-[9px] px-1 rounded ${isDualElement ? "bg-[var(--inst-accent-15)] text-[var(--inst-accent)]" : "bg-[var(--inst-tag-bg)] text-[var(--inst-text-muted)]"}`}>
+              {isDualElement ? "DUAL" : "SE"}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--inst-badge-bg)]">
+            <span className="text-[var(--inst-text-secondary)]">{fmt(transducer.frequency, 1)}</span>
+            <span className="text-[var(--inst-text-muted)]">MHz /</span>
+            <span className="text-[var(--inst-text-secondary)]">{fmt(toDisplay(transducer.elementSize), units === "in" ? 2 : 0)}</span>
+            <span className="text-[var(--inst-text-muted)]">{unitLabel}</span>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--inst-badge-bg)]">
+            <span className="text-[var(--inst-text-secondary)] font-bold">{MATERIAL_PRESETS[materialPresetIdx]?.name ?? "Custom"}</span>
+            <span className="text-[var(--inst-text-muted)]">{fmt(velDisplay, velDec)} {velUnit}</span>
+          </div>
+          <span className="px-2 py-0.5 rounded bg-[var(--inst-tag-bg)] text-[var(--inst-accent)] font-bold">{MEAS_MODE_LABELS[measMode]}</span>
+          {calActive && <span className="px-2 py-0.5 rounded bg-[var(--inst-stable-bg)] text-[var(--inst-accent)] font-bold animate-pulse">CAL</span>}
+          {frozen && <span className="px-2 py-0.5 rounded bg-[var(--inst-error-bg)] text-[var(--inst-error)] font-bold animate-pulse">FRZ</span>}
+        </div>
+      </div>
+
+      {/* ===== BEAM INFO + GAIN/RANGE BAR ===== */}
+      <div className="flex-shrink-0 flex items-center justify-between px-4 py-1 bg-[var(--inst-bg-inset)] border-b border-[var(--inst-border-subtle)] text-[10px]">
+        <div className="flex items-center gap-5">
+          <span><span className="text-[var(--inst-text-muted)]">NF:</span> <span className="text-[var(--inst-text-secondary)] font-bold">{fmt(toDisplay(beamInfo.nearField), units === "in" ? 3 : 1)}</span><span className="text-[var(--inst-text-muted)]">{unitLabel}</span></span>
+          <span><span className="text-[var(--inst-text-muted)]">Spread:</span> <span className="text-[var(--inst-text-secondary)] font-bold">{fmt(beamInfo.beamSpread, 1)}</span><span className="text-[var(--inst-text-muted)]">{"\u00B0"}</span></span>
+          <span><span className="text-[var(--inst-text-muted)]">{"\u03BB"}:</span> <span className="text-[var(--inst-text-secondary)] font-bold">{fmt(toDisplay(beamInfo.wavelength), units === "in" ? 4 : 2)}</span><span className="text-[var(--inst-text-muted)]">{unitLabel}</span></span>
+        </div>
+        <div className="flex items-center gap-4">
+          <span className="text-[12px]"><span className="text-[var(--inst-text-muted)]">GAIN:</span> <span className="text-[var(--inst-accent-bright)] font-bold">{fmt(signal.gain, 1)}</span><span className="text-[var(--inst-text-muted)]">dB</span></span>
+          <span className="text-[12px]"><span className="text-[var(--inst-text-muted)]">RNG:</span> <span className="text-[var(--inst-accent-bright)] font-bold">{fmt(toDisplay(signal.range), rangeDec)}</span><span className="text-[var(--inst-text-muted)]">{unitLabel}</span></span>
+          <span className="text-[var(--inst-text-muted)]">{signal.rectification === "rf" ? "RF" : signal.rectification === "half-wave" ? "HALF+" : "FULL"}</span>
+        </div>
+      </div>
+
+      {/* ===== THICKNESS READOUT ===== */}
+      <div className="flex-shrink-0 flex items-baseline justify-between px-4 py-2 bg-[var(--inst-bg-panel)] border-b border-[var(--inst-border)]">
+        <div className="flex items-baseline gap-2">
+          <span className={`text-4xl font-bold tabular-nums tracking-tight ${thkMeas.stability === "STABLE" ? "text-[var(--inst-readout-stable)]" : thkMeas.stability === "UNSTABLE" ? "text-[var(--inst-readout-unstable)]" : "text-[var(--inst-readout-los)]"}`}>
+            {thkMeas.stable ? fmt(toDisplay(displayThk), decimals) : "---"}
+          </span>
+          <span className="text-lg text-[var(--inst-text-muted)]">{unitLabel}</span>
+        </div>
+        <div className="flex flex-col items-end gap-0.5">
+          <div className="flex items-center gap-2 text-[11px]">
+            <span className={`px-1.5 py-0.5 rounded-sm font-bold ${thkMeas.stability === "STABLE" ? "bg-[var(--inst-stable-bg)] text-[var(--inst-accent)]" : thkMeas.stability === "UNSTABLE" ? "bg-[var(--inst-unstable-bg)] text-[var(--inst-warning)]" : "bg-[var(--inst-los-bg)] text-[var(--inst-readout-los)]"}`}>
+              {thkMeas.stability}
+            </span>
+            <span className="text-[var(--inst-text-muted)]">Amp: {currentAmpPct > 110
+              ? <span className="text-[var(--inst-error)] font-bold">OL</span>
+              : <span className="text-[var(--inst-text-secondary)]">{fmt(clamp(currentAmpPct, 0, 110), 0)}%</span>
+            }</span>
+          </div>
+          {(measMode === "auto-ee" || measMode === "manual-ee") && (
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="px-1.5 py-0.5 rounded-sm bg-[var(--inst-warning-bg)] text-[var(--inst-warning)] font-bold">{MEAS_MODE_LABELS[measMode]}</span>
+              <span className="text-[var(--inst-text-muted)]">{eeThk.valid ? "ACTIVE" : "NO ECHO"}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ===== A-SCAN (PRIMARY DISPLAY) ===== */}
+      <div className="flex-1 min-h-0">
+        <AScanDisplay
+          waveform={waveform}
+          signal={signal}
+          gateA={gateA.enabled ? gateA : undefined}
+          gateB={(measMode === "auto-ee" || measMode === "manual-ee") && gateB.enabled ? gateB : undefined}
+          gateAMeasurement={gateAMeas}
+          gateBMeasurement={gateBMeas}
+          frozen={frozen}
+          peakHold={false}
+          rectification={signal.rectification}
+          effectiveVelocity={effectiveVelocity}
+          units={units}
+          rejectLevel={signal.reject}
+          displayMode={signal.displayMode}
+          gridStyle="lines"
+          showInitialPulse={!isDualElement}
+        />
+      </div>
+
+      {/* ===== CALIBRATION PANEL (replaces parameter panel when calActive) ===== */}
+      {calActive && calState.mode && (
+        <div className="flex-shrink-0 bg-[var(--inst-bg-panel)] border-t-2 border-[var(--inst-accent-border)]" style={{ maxHeight: 320 }}>
+          {/* Header */}
+          <div className="flex items-center justify-between px-4 py-1.5 bg-[var(--inst-bg-header)] border-b border-[var(--inst-border)]">
+            <span className="text-xs text-[var(--inst-accent)] font-bold tracking-wider">
+              CALIBRATION {calState.mode !== "select-block" ? `> ${calModeLabel[calState.mode] ?? ""}` : ""}
+            </span>
+            <button
+              onClick={exitCalibration}
+              className="text-xs text-[var(--inst-text-muted)] hover:text-[var(--inst-accent)] px-2 py-0.5 rounded hover:bg-[var(--inst-hover)] font-bold"
+            >
+              {"\u2715"} EXIT
+            </button>
+          </div>
+
+          <div className="overflow-y-auto px-4 py-2 space-y-2" style={{ maxHeight: 280 }}>
+            {/* Gain control row */}
+            <div className="flex items-center justify-between bg-[var(--inst-bg-alt)] rounded px-3 py-1.5">
+              <span className="text-[11px] text-[var(--inst-text-muted)] font-bold">GAIN</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setSignal((sig) => ({ ...sig, gain: clamp(sig.gain - 2, 0, 110) }))}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-[var(--inst-bg-panel)] border border-[var(--inst-border)] text-[var(--inst-text)] hover:bg-[var(--inst-hover)] hover:text-[var(--inst-accent)] text-xs font-bold"
+                >{"\u2212"}</button>
+                <span className="text-sm text-[var(--inst-accent-bright)] font-bold tabular-nums w-14 text-center">
+                  {fmt(signal.gain, 1)} <span className="text-[10px] text-[var(--inst-text-muted)]">dB</span>
+                </span>
+                <button
+                  onClick={() => setSignal((sig) => ({ ...sig, gain: clamp(sig.gain + 2, 0, 110) }))}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-[var(--inst-bg-panel)] border border-[var(--inst-border)] text-[var(--inst-text)] hover:bg-[var(--inst-hover)] hover:text-[var(--inst-accent)] text-xs font-bold"
+                >+</button>
+              </div>
+            </div>
+
+            {/* Block name */}
+            <div className="text-xs text-[var(--inst-text-muted)]">
+              Block: <span className="text-[var(--inst-text-secondary)] font-bold">{calBlock.name}</span>
+            </div>
+
+            {/* SVG Block Visualization */}
+            <CalBlockSVG
+              block={calBlock}
+              activeStep={activeStepIdx}
+              units={units}
+            />
+
+            {/* Active step indicator + editable thickness */}
+            {calState.mode !== "select-block" && calState.mode !== "done" && (() => {
+              const thkMm = getCalEditableThk()
+              const thkDisplay = units === "in" ? thkMm / 25.4 : thkMm
+              const thkDec = units === "in" ? 4 : 2
+              const thkStep = units === "in" ? 0.001 * 25.4 : 0.1
+              const stepIdx = activeStepIdx
+              const stepLabel = stepIdx != null && calBlock.steps[stepIdx]
+                ? `Step ${stepIdx + 1}: ${calBlock.steps[stepIdx]!.label}`
+                : ""
+              return (
+                <div className="space-y-1">
+                  {stepLabel && (
+                    <div className="text-[10px] text-[var(--inst-text-muted)] px-1">
+                      {"\u25B6"} {stepLabel} <span className="text-[var(--inst-text-secondary)]">({"\u2191\u2193"} to change)</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between bg-[var(--inst-accent-10)] rounded px-3 py-1.5 border border-[var(--inst-accent-border)]">
+                    <span className="text-[11px] text-[var(--inst-accent)] font-bold">
+                      {calState.mode === "do-zero"
+                        ? (calState.captureTarget === "thin" ? "THIN THK" : "THICK THK")
+                        : calState.mode === "cal-vel" ? "VEL THK" : "ZERO THK"}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => setCalEditableThk(thkMm - thkStep)}
+                        className="w-6 h-6 flex items-center justify-center rounded bg-[var(--inst-bg-panel)] border border-[var(--inst-border)] text-[var(--inst-text)] hover:bg-[var(--inst-hover)] hover:text-[var(--inst-accent)] text-xs font-bold"
+                      >{"\u25C0"}</button>
+                      <input
+                        type="number"
+                        value={fmt(thkDisplay, thkDec)}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value)
+                          if (!isNaN(val)) {
+                            const mm = units === "in" ? val * 25.4 : val
+                            setCalEditableThk(clamp(mm, 0.1, 999))
+                          }
+                        }}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        step={units === "in" ? 0.001 : 0.1}
+                        className="w-20 text-sm text-[var(--inst-accent-bright)] font-bold tabular-nums text-center bg-[var(--inst-bg-panel)] border border-[var(--inst-border)] rounded px-1 py-0.5 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none focus:outline-none focus:border-[var(--inst-accent)]"
+                      />
+                      <span className="text-[10px] text-[var(--inst-text-muted)]">{unitLabel}</span>
+                      <button
+                        onClick={() => setCalEditableThk(thkMm + thkStep)}
+                        className="w-6 h-6 flex items-center justify-center rounded bg-[var(--inst-bg-panel)] border border-[var(--inst-border)] text-[var(--inst-text)] hover:bg-[var(--inst-hover)] hover:text-[var(--inst-accent)] text-xs font-bold"
+                      >{"\u25B6"}</button>
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
+
+            {/* Instruction text */}
+            <div className="text-xs text-[var(--inst-text)] leading-relaxed">
+              {getCalInstruction()}
+            </div>
+
+            {/* Status row (for active measurement steps) */}
+            {calState.mode !== "select-block" && calState.mode !== "done" && (
+              <div className="flex items-center gap-4 text-[11px]">
+                <span className="text-[var(--inst-text-muted)]">Echo:
+                  <span className={`ml-1 font-bold ${echoStability.stable && echoStability.captured ? "text-[var(--inst-accent)]" : echoStability.captured ? "text-[var(--inst-warning)]" : "text-[var(--inst-readout-los)]"}`}>
+                    {echoStability.stable && echoStability.captured ? "STABLE" : echoStability.captured ? "UNSTABLE" : "NO ECHO"}
+                  </span>
+                  {echoStability.stable && echoStability.captured && <span className="ml-1 text-[var(--inst-accent)]">{"\u25CF"}</span>}
+                </span>
+                <span className="text-[var(--inst-text-muted)]">Amp: {echoStability.averageAmplitude > 110
+                  ? <span className="text-[var(--inst-error)] font-bold">OL</span>
+                  : <span className="text-[var(--inst-text-secondary)]">{fmt(clamp(echoStability.averageAmplitude, 0, 110), 0)}%</span>
+                }</span>
+              </div>
+            )}
+
+            {/* Captured values */}
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+              {calState.mode === "do-zero" && (
+                <>
+                  <CalValue label="Thin Thk" value={units === "in" ? calState.zeroThinThk / 25.4 : calState.zeroThinThk} unit={unitLabel} dec={units === "in" ? 4 : 2} />
+                  <CalValue label="Thick Thk" value={units === "in" ? calState.zeroThickThk / 25.4 : calState.zeroThickThk} unit={unitLabel} dec={units === "in" ? 4 : 2} />
+                  <CalValue label="Thin TOF" value={calState.zeroThinTOF} unit={"\u00B5s"} dec={3} />
+                  <CalValue label="Thick TOF" value={calState.zeroThickTOF} unit={"\u00B5s"} dec={3} />
+                </>
+              )}
+              {calState.mode === "done" && (
+                <>
+                  <CalValue label="Thin Step" value={units === "in" ? calState.zeroThinThk / 25.4 : calState.zeroThinThk} unit={unitLabel} dec={units === "in" ? 4 : 2} />
+                  <CalValue label="Thick Step" value={units === "in" ? calState.zeroThickThk / 25.4 : calState.zeroThickThk} unit={unitLabel} dec={units === "in" ? 4 : 2} />
+                </>
+              )}
+              <CalValue label="Probe Delay" value={calState.computedProbeDelay} unit={"\u00B5s"} dec={3} />
+              <CalValue label="Velocity" value={calState.computedVelocity != null ? (units === "in" ? calState.computedVelocity / 25400 : calState.computedVelocity) : null} unit={velUnit} dec={velDec} />
+              {(calState.mode === "cal-zero" || calState.mode === "done") && (
+                <CalValue label="Zero Offset" value={calState.computedZeroOffset != null ? toDisplay(calState.computedZeroOffset) : null} unit={unitLabel} dec={decimals} />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== PARAMETER PANEL (visible, readable when menu open) ===== */}
+      {showParams && (
+        <div className="flex-shrink-0 bg-[var(--inst-bg-panel)] border-t-2 border-[var(--inst-accent-border)]" style={{ maxHeight: 220 }}>
+          {/* Breadcrumb header */}
+          <div className="flex items-center justify-between px-4 py-1.5 bg-[var(--inst-bg-header)] border-b border-[var(--inst-border)]">
+            <span className="text-xs text-[var(--inst-accent)] font-bold tracking-wider">{breadcrumb}</span>
+            <button
+              onClick={() => {
+                if (setupSub) { setSetupSub(null); setParamIdx(0) }
+                else { setActiveMenu(null); setParamIdx(0) }
+              }}
+              className="text-xs text-[var(--inst-text-muted)] hover:text-[var(--inst-accent)] px-2 py-0.5 rounded hover:bg-[var(--inst-hover)] font-bold"
+            >
+              {setupSub ? "\u2190 BACK" : "\u2715 CLOSE"}
+            </button>
+          </div>
+
+          {/* Parameter rows */}
+          <div className="overflow-y-auto" style={{ maxHeight: 180 }}>
+            {params.map((p, i) => (
+              <div
+                key={p.label}
+                onClick={() => setParamIdx(i)}
+                className={`flex items-center justify-between px-4 py-2 cursor-pointer transition-colors border-l-3 ${
+                  i === paramIdx
+                    ? "bg-[var(--inst-accent-10)] border-l-[var(--inst-accent)] text-[var(--inst-accent-bright)]"
+                    : "border-l-transparent text-[var(--inst-text-secondary)] hover:bg-[var(--inst-hover)]"
+                }`}
+              >
+                <span className="text-sm font-medium">{p.label}</span>
+                <div className="flex items-center gap-2">
+                  {i === paramIdx && <span className="text-xs text-[var(--inst-text-muted)]">{"\u25C0"} {"\u25B6"}</span>}
+                  <span className="text-sm font-bold tabular-nums">{p.value}</span>
+                  {p.unit && <span className="text-xs text-[var(--inst-text-muted)]">{p.unit}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ===== SOFTKEY BAR ===== */}
+      <div className="flex-shrink-0 flex border-t border-[var(--inst-border)] bg-[var(--inst-bg-alt)]">
+        {softkeyLabels.map((label, i) => (
+          <button
+            key={`${label}-${i}`}
+            onClick={() => calActive ? handleCalSoftkey(i) : handleSoftkey(i)}
+            disabled={!label}
+            className={`flex-1 py-2.5 text-xs font-bold tracking-wide border-r last:border-r-0 border-[var(--inst-border)] transition-colors ${
+              !label
+                ? "text-[var(--inst-hint-text)]"
+                : i === activeSoftkeyIdx
+                  ? "text-[var(--inst-accent-bright)] bg-[var(--inst-accent-15)] border-b-2 border-b-[var(--inst-accent)]"
+                  : "text-[var(--inst-text)] hover:bg-[var(--inst-hover)] hover:text-[var(--inst-accent)] active:bg-[var(--inst-accent-10)]"
+            }`}
+          >
+            {label || "\u00a0"}
+          </button>
+        ))}
+      </div>
+
+      {/* ===== QUICK STATUS BAR (when no menu open and not calibrating) ===== */}
+      {!menuOpen && !calActive && (
+        <div className="flex-shrink-0 bg-[var(--inst-bg-panel)] border-t border-[var(--inst-border)] px-4 py-2">
+          <div className="grid grid-cols-5 gap-3 text-center">
+            <QuickParam label="Gain" value={`${fmt(signal.gain, 1)}`} unit="dB" />
+            <QuickParam label="Range" value={`${fmt(toDisplay(signal.range), rangeDec)}`} unit={unitLabel} />
+            <QuickParam label="Vel" value={`${fmt(velDisplay, velDec)}`} unit={velUnit} />
+            <QuickParam label="PRF" value={`${fmt(signal.prf, 0)}`} unit="Hz" />
+            <QuickParam label="Mode" value={MEAS_MODE_LABELS[measMode]} />
+          </div>
+        </div>
+      )}
+
+      {/* ===== KEY HINTS ===== */}
+      <div className="flex-shrink-0 flex items-center justify-between px-4 py-1 bg-[var(--inst-bg-hint)] border-t border-[var(--inst-border-subtle)] text-[10px] text-[var(--inst-hint-text)]">
+        {calActive ? (
+          <span>1-7 Softkeys | {"\u2191\u2193"} Step | {"\u2190\u2192"} Thickness | Shift=Fine | G/g Gain | ESC Exit | F Freeze</span>
+        ) : (
+          <span>1-7 Softkeys | {"\u2191\u2193"} Select | {"\u2190\u2192"} Adjust | Shift=Fine | G/g Gain | ESC Back | F Freeze</span>
+        )}
+        <span>{transducer.waveMode === "longitudinal" ? "L" : "S"}-wave</span>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Sub-components
+// ---------------------------------------------------------------------------
+
+function QuickParam({ label, value, unit }: { label: string; value: string; unit?: string }) {
+  return (
+    <div className="flex flex-col items-center">
+      <span className="text-[10px] text-[var(--inst-text-muted)] uppercase tracking-wider">{label}</span>
+      <span className="text-sm text-[var(--inst-text)] font-bold tabular-nums">
+        {value}
+        {unit && <span className="text-[10px] text-[var(--inst-text-muted)] ml-0.5">{unit}</span>}
+      </span>
+    </div>
+  )
+}
+
+/** Calibration value display — shows "---" when null */
+function CalValue({ label, value, unit, dec }: { label: string; value: number | null; unit: string; dec: number }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-[var(--inst-text-muted)]">{label}:</span>
+      <span className="text-[var(--inst-text-secondary)] font-bold tabular-nums">
+        {value != null ? value.toFixed(dec) : "---"}
+        <span className="text-[var(--inst-text-muted)] ml-0.5">{unit}</span>
+      </span>
+    </div>
+  )
+}
+
+/** SVG calibration block visualization */
+function CalBlockSVG({ block, activeStep, units }: { block: CalBlock; activeStep: number | null; units: "mm" | "in" }) {
+  const maxThk = Math.max(...block.steps.map((s) => s.thicknessMm))
+  const isTipsey = block.id === "tipsey"
+  const svgW = isTipsey ? 320 : 260
+  const svgH = isTipsey ? 90 : 80
+  const gap = isTipsey ? 12 : 4 // wider gap between sides for tipsey
+  const stepW = Math.min(40, (svgW - 20) / block.steps.length - gap)
+  const baseY = svgH - 18
+
+  // For Tipsey: split into two groups with a divider
+  const halfCount = isTipsey ? block.steps.length / 2 : block.steps.length
+  const groupGap = isTipsey ? 16 : 0
+  const totalW = block.steps.length * (stepW + 4) - 4 + groupGap
+  const offsetX = (svgW - totalW) / 2
+
+  return (
+    <svg width={svgW} height={svgH} className="mx-auto">
+      {block.steps.map((step, i) => {
+        const groupOffset = isTipsey && i >= halfCount ? groupGap : 0
+        const x = offsetX + i * (stepW + 4) + groupOffset
+        const h = Math.max(6, (step.thicknessMm / maxThk) * (baseY - 8))
+        const y = baseY - h
+        const isActive = i === activeStep
+
+        return (
+          <g key={i}>
+            <rect
+              x={x} y={y} width={stepW} height={h}
+              rx={2}
+              fill={isActive ? "var(--inst-accent-15)" : "var(--inst-bg-alt)"}
+              stroke={isActive ? "var(--inst-accent)" : "var(--inst-border)"}
+              strokeWidth={isActive ? 2 : 1}
+            />
+            {isActive && (
+              <circle
+                cx={x + stepW / 2}
+                cy={y + h / 2}
+                r={3}
+                fill="var(--inst-accent)"
+              >
+                <animate attributeName="opacity" values="1;0.3;1" dur="1.2s" repeatCount="indefinite" />
+              </circle>
+            )}
+            <text
+              x={x + stepW / 2}
+              y={baseY + 12}
+              textAnchor="middle"
+              className="text-[7px]"
+              fill={isActive ? "var(--inst-accent)" : "var(--inst-text-muted)"}
+              fontFamily="monospace"
+            >
+              {step.label}
+            </text>
+          </g>
+        )
+      })}
+      {/* Tipsey divider line + side labels */}
+      {isTipsey && (() => {
+        const dividerX = offsetX + halfCount * (stepW + 4) - 2 + groupGap / 2
+        const inchCenter = offsetX + (halfCount * (stepW + 4) - 4) / 2
+        const mmCenter = offsetX + halfCount * (stepW + 4) + groupGap + (halfCount * (stepW + 4) - 4) / 2
+        return (
+          <>
+            <line x1={dividerX} y1={4} x2={dividerX} y2={baseY} stroke="var(--inst-border)" strokeWidth={1} strokeDasharray="3,2" />
+            <text x={inchCenter} y={10} textAnchor="middle" fill="var(--inst-text-muted)" fontFamily="monospace" className="text-[7px]">REGULAR (in)</text>
+            <text x={mmCenter} y={10} textAnchor="middle" fill="var(--inst-text-muted)" fontFamily="monospace" className="text-[7px]">FLIPPED (mm)</text>
+          </>
+        )
+      })()}
+    </svg>
+  )
+}
