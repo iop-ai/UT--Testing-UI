@@ -1,7 +1,16 @@
 "use client"
 
 import { useState, useCallback, useMemo, useEffect, useRef } from "react"
+import { Info } from "lucide-react"
 import { AScanDisplay } from "@/components/ascan-display"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
 import {
   type TransducerConfig,
   type MaterialConfig,
@@ -87,6 +96,13 @@ function clamp(val: number, min: number, max: number): number {
 function fmt(val: number, dec: number): string {
   return val.toFixed(dec)
 }
+
+// ---------------------------------------------------------------------------
+// K-Value constants for beam spread calculation
+// ---------------------------------------------------------------------------
+
+const K_VALUES = [0.44, 0.51, 0.88, 1.22] as const
+const K_VALUE_LABELS = ["-3 dB", "-6 dB", "-12 dB", "-20 dB"] as const
 
 // ---------------------------------------------------------------------------
 // Calibration block definitions
@@ -398,6 +414,17 @@ export default function ThicknessPage() {
   const [calStepHighlight, setCalStepHighlight] = useState<number | null>(null)
   const preCalRef = useRef<{ thickness: number; gateA: GateConfig; gain: number; noiseFloor: number } | null>(null)
 
+  // Collapsible info panels state
+  const [probeExpanded, setProbeExpanded] = useState(false)
+  const [materialExpanded, setMaterialExpanded] = useState(false)
+  const [beamExpanded, setBeamExpanded] = useState(false)
+  const [isCoated, setIsCoated] = useState(false)
+  const [beamSpreadKValue, setBeamSpreadKValue] = useState<number>(1.22)
+
+  // Info dialog states
+  const [wavelengthDialogOpen, setWavelengthDialogOpen] = useState(false)
+  const [nearFieldDialogOpen, setNearFieldDialogOpen] = useState(false)
+
   // Auto-gate tracking refs
   const lastGateARef = useRef<{ start: number; width: number } | null>(null)
   const lastGateBRef = useRef<{ start: number; width: number } | null>(null)
@@ -495,11 +522,16 @@ export default function ThicknessPage() {
   const velUnit = units === "in" ? "in/\u00B5s" : "m/s"
   const velDec = units === "in" ? 4 : 0
 
-  const beamInfo = useMemo(() => ({
-    nearField: calculateNearField(transducer.elementSize, transducer.frequency, material.velocity),
-    beamSpread: calculateBeamSpread(transducer.elementSize, transducer.frequency, material.velocity),
-    wavelength: calculateWavelength(transducer.frequency, material.velocity),
-  }), [transducer.elementSize, transducer.frequency, material.velocity])
+  const beamInfo = useMemo(() => {
+    const wavelength = calculateWavelength(transducer.frequency, material.velocity)
+    const beamSpreadRadians = Math.asin(beamSpreadKValue * wavelength / transducer.elementSize)
+    const beamSpreadDegrees = (beamSpreadRadians * 180) / Math.PI
+    return {
+      nearField: calculateNearField(transducer.elementSize, transducer.frequency, material.velocity),
+      beamSpread: beamSpreadDegrees,
+      wavelength: wavelength,
+    }
+  }, [transducer.elementSize, transducer.frequency, material.velocity, beamSpreadKValue])
 
   // =========================================================================
   // CALIBRATION HELPERS
@@ -1424,47 +1456,307 @@ export default function ThicknessPage() {
   return (
     <div className="flex flex-col h-full bg-[var(--inst-bg)] text-[var(--inst-text)] font-mono select-none overflow-hidden">
 
-      {/* ===== STATUS BAR (auto transducer + material) ===== */}
+      {/* ===== STATUS BAR (simplified) ===== */}
       <div className="flex-shrink-0 flex items-center justify-between px-3 py-1.5 bg-[var(--inst-bg-alt)] border-b border-[var(--inst-border)] text-[11px]">
         <div className="flex items-center gap-2">
           <span className="font-bold text-[var(--inst-accent)] text-base tracking-wider">38DL+</span>
-          <div className="h-4 w-px bg-[var(--inst-tag-bg)]" />
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--inst-badge-bg)]">
-            <span className="text-[var(--inst-text-muted)]">Probe:</span>
-            <span className="text-[var(--inst-text-secondary)] font-bold">{TRANSDUCER_PRESETS[probePresetIdx]?.name ?? "Custom"}</span>
-            <span className={`text-[9px] px-1 rounded ${isDualElement ? "bg-[var(--inst-accent-15)] text-[var(--inst-accent)]" : "bg-[var(--inst-tag-bg)] text-[var(--inst-text-muted)]"}`}>
-              {isDualElement ? "DUAL" : "SE"}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--inst-badge-bg)]">
-            <span className="text-[var(--inst-text-secondary)]">{fmt(transducer.frequency, 1)}</span>
-            <span className="text-[var(--inst-text-muted)]">MHz /</span>
-            <span className="text-[var(--inst-text-secondary)]">{fmt(toDisplay(transducer.elementSize), units === "in" ? 2 : 0)}</span>
-            <span className="text-[var(--inst-text-muted)]">{unitLabel}</span>
-          </div>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--inst-badge-bg)]">
-            <span className="text-[var(--inst-text-secondary)] font-bold">{MATERIAL_PRESETS[materialPresetIdx]?.name ?? "Custom"}</span>
-            <span className="text-[var(--inst-text-muted)]">{fmt(velDisplay, velDec)} {velUnit}</span>
-          </div>
-          <span className="px-2 py-0.5 rounded bg-[var(--inst-tag-bg)] text-[var(--inst-accent)] font-bold">{MEAS_MODE_LABELS[measMode]}</span>
           {calActive && <span className="px-2 py-0.5 rounded bg-[var(--inst-stable-bg)] text-[var(--inst-accent)] font-bold animate-pulse">CAL</span>}
           {frozen && <span className="px-2 py-0.5 rounded bg-[var(--inst-error-bg)] text-[var(--inst-error)] font-bold animate-pulse">FRZ</span>}
         </div>
       </div>
 
-      {/* ===== BEAM INFO + GAIN/RANGE BAR ===== */}
-      <div className="flex-shrink-0 flex items-center justify-between px-4 py-1 bg-[var(--inst-bg-inset)] border-b border-[var(--inst-border-subtle)] text-[10px]">
-        <div className="flex items-center gap-5">
-          <span><span className="text-[var(--inst-text-muted)]">NF:</span> <span className="text-[var(--inst-text-secondary)] font-bold">{fmt(toDisplay(beamInfo.nearField), units === "in" ? 3 : 1)}</span><span className="text-[var(--inst-text-muted)]">{unitLabel}</span></span>
-          <span><span className="text-[var(--inst-text-muted)]">Spread:</span> <span className="text-[var(--inst-text-secondary)] font-bold">{fmt(beamInfo.beamSpread, 1)}</span><span className="text-[var(--inst-text-muted)]">{"\u00B0"}</span></span>
-          <span><span className="text-[var(--inst-text-muted)]">{"\u03BB"}:</span> <span className="text-[var(--inst-text-secondary)] font-bold">{fmt(toDisplay(beamInfo.wavelength), units === "in" ? 4 : 2)}</span><span className="text-[var(--inst-text-muted)]">{unitLabel}</span></span>
+      {/* ===== INFO TABS BAR (25% width each, individually expandable) ===== */}
+      <div className="flex-shrink-0 flex border-b border-[var(--inst-border)]">
+        {/* Probe Tab */}
+        <div className="w-1/4 border-r border-[var(--inst-border)]">
+          <button
+            onClick={() => setProbeExpanded(!probeExpanded)}
+            className="w-full flex items-center justify-between px-3 py-1.5 bg-[var(--inst-bg-panel)] hover:bg-[var(--inst-hover)] transition-colors text-[11px] font-bold text-[var(--inst-text-muted)]"
+          >
+            <span>PROBE</span>
+            <span className="text-[var(--inst-accent)]">{probeExpanded ? "▼" : "▶"}</span>
+          </button>
+          {probeExpanded && (
+            <div className="px-3 py-2 bg-[var(--inst-bg-inset)] text-[10px] space-y-1">
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Name:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{TRANSDUCER_PRESETS[probePresetIdx]?.name ?? "Custom"}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Type:</span>
+                <span className={`px-1.5 py-0.5 rounded text-[9px] ${isDualElement ? "bg-[var(--inst-accent-15)] text-[var(--inst-accent)]" : "bg-[var(--inst-tag-bg)] text-[var(--inst-text-muted)]"} font-bold`}>
+                  {isDualElement ? "DUAL" : "SE"}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Freq:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{fmt(transducer.frequency, 1)} MHz</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Size:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{fmt(toDisplay(transducer.elementSize), units === "in" ? 2 : 0)} {unitLabel}</span>
+              </div>
+            </div>
+          )}
         </div>
-        <div className="flex items-center gap-4">
-          <span className="text-[12px]"><span className="text-[var(--inst-text-muted)]">GAIN:</span> <span className="text-[var(--inst-accent-bright)] font-bold">{fmt(signal.gain, 1)}</span><span className="text-[var(--inst-text-muted)]">dB</span></span>
-          <span className="text-[12px]"><span className="text-[var(--inst-text-muted)]">RNG:</span> <span className="text-[var(--inst-accent-bright)] font-bold">{fmt(toDisplay(signal.range), rangeDec)}</span><span className="text-[var(--inst-text-muted)]">{unitLabel}</span></span>
-          <span className="text-[var(--inst-text-muted)]">{signal.rectification === "rf" ? "RF" : signal.rectification === "half-wave" ? "HALF+" : "FULL"}</span>
+
+        {/* Material Tab */}
+        <div className="w-1/4 border-r border-[var(--inst-border)]">
+          <button
+            onClick={() => setMaterialExpanded(!materialExpanded)}
+            className="w-full flex items-center justify-between px-3 py-1.5 bg-[var(--inst-bg-panel)] hover:bg-[var(--inst-hover)] transition-colors text-[11px] font-bold text-[var(--inst-text-muted)]"
+          >
+            <span>MATERIAL</span>
+            <span className="text-[var(--inst-accent)]">{materialExpanded ? "▼" : "▶"}</span>
+          </button>
+          {materialExpanded && (
+            <div className="px-3 py-2 bg-[var(--inst-bg-inset)] text-[10px] space-y-1">
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Name:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{MATERIAL_PRESETS[materialPresetIdx]?.name ?? "Custom"}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Vel:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{fmt(velDisplay, velDec)} {velUnit}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Thk:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{fmt(toDisplay(material.thickness), decimals)} {unitLabel}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Coat:</span>
+                <button
+                  onClick={() => setIsCoated(!isCoated)}
+                  className={`px-2 py-0.5 rounded text-[9px] font-bold transition-colors ${
+                    isCoated
+                      ? "bg-[var(--inst-accent-15)] text-[var(--inst-accent)]"
+                      : "bg-[var(--inst-tag-bg)] text-[var(--inst-text-muted)]"
+                  }`}
+                >
+                  {isCoated ? "COAT" : "NONE"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Beam Info Tab */}
+        <div className="w-1/4 border-r border-[var(--inst-border)]">
+          <button
+            onClick={() => setBeamExpanded(!beamExpanded)}
+            className="w-full flex items-center justify-between px-3 py-1.5 bg-[var(--inst-bg-panel)] hover:bg-[var(--inst-hover)] transition-colors text-[11px] font-bold text-[var(--inst-text-muted)]"
+          >
+            <span>BEAM INFO</span>
+            <span className="text-[var(--inst-accent)]">{beamExpanded ? "▼" : "▶"}</span>
+          </button>
+          {beamExpanded && (
+            <div className="px-3 py-2 bg-[var(--inst-bg-inset)] text-[10px] space-y-1.5">
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">NF:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{fmt(toDisplay(beamInfo.nearField), units === "in" ? 3 : 1)} {unitLabel}</span>
+                <Dialog open={nearFieldDialogOpen} onOpenChange={setNearFieldDialogOpen}>
+                  <DialogTrigger asChild>
+                    <button className="ml-auto text-[var(--inst-accent)] hover:text-[var(--inst-accent-bright)] transition-colors">
+                      <Info className="w-3 h-3" />
+                    </button>
+                  </DialogTrigger>
+                  <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
+                    <DialogHeader>
+                      <DialogTitle>Near Field (Fresnel Zone)</DialogTitle>
+                      <DialogDescription>
+                        Understanding the near field zone and its effects on ultrasonic testing
+                      </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4 text-sm">
+                      <div>
+                        <h3 className="font-semibold mb-2">Formula</h3>
+                        <p className="mb-2">The near field length (N) is calculated as:</p>
+                        <div className="bg-muted p-3 rounded font-mono text-xs space-y-1">
+                          <div>N = D² / (4λ)</div>
+                          <div>N = D²f / (4V)</div>
+                        </div>
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          where D is element diameter, λ is wavelength, f is frequency, and V is sound velocity.
+                        </p>
+                        <div className="mt-2 bg-blue-50 dark:bg-blue-950 p-3 rounded">
+                          <p className="text-xs">
+                            <strong>Current Calculation:</strong> D = {fmt(toDisplay(transducer.elementSize), units === "in" ? 2 : 0)} {unitLabel},
+                            f = {fmt(transducer.frequency, 1)} MHz, V = {fmt(effectiveVelocity, 0)} m/s<br/>
+                            <strong>Near Field = {fmt(toDisplay(beamInfo.nearField), units === "in" ? 3 : 1)} {unitLabel}</strong>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">Spurious Tone Bursts</h3>
+                        <div className="bg-muted p-3 rounded text-xs space-y-2">
+                          <p><strong>Amplitude Variations:</strong> In the near field, the sound pressure exhibits erratic variations with multiple pressure maxima and minima. These spurious signals result from constructive and destructive interference of wavelets emanating from different points on the transducer face.</p>
+                          <p><strong>Unpredictable Echoes:</strong> Echo amplitudes from reflectors in the near field can vary dramatically (±6 dB or more) with small changes in position or probe angle, making quantitative measurements unreliable.</p>
+                          <p><strong>Multiple Maxima:</strong> The pressure field oscillates between peaks and nulls along the beam axis until reaching the last maximum at distance N, after which the beam diverges smoothly into the far field.</p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">Effects on Testing</h3>
+                        <ul className="text-xs space-y-1 list-disc list-inside">
+                          <li><strong>Unreliable Amplitude:</strong> Flaw echoes in near field may be missed or over-called due to amplitude variations</li>
+                          <li><strong>Dead Zone:</strong> Combined with initial pulse ringdown, creates a blind zone where near-surface defects cannot be detected</li>
+                          <li><strong>Distance Measurement:</strong> Time-of-flight measurements are still accurate in near field, only amplitude is affected</li>
+                          <li><strong>Dual Element Advantage:</strong> Dual element probes minimize near field issues with separate TX/RX crystals</li>
+                          <li><strong>Focus Effects:</strong> Focused transducers modify the near field, creating a concentrated focal zone</li>
+                        </ul>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">Far Field (Fraunhofer Zone)</h3>
+                        <p className="text-xs mb-2">Beyond the near field distance N, the beam enters the far field where:</p>
+                        <ul className="text-xs space-y-1 list-disc list-inside">
+                          <li>Sound pressure decreases smoothly and predictably with distance</li>
+                          <li>Beam diverges at a constant angle (beam spread)</li>
+                          <li>Echo amplitudes are stable and repeatable</li>
+                          <li>Distance-amplitude correction (DAC) is more accurate</li>
+                        </ul>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">Practical Guidelines</h3>
+                        <div className="bg-muted p-3 rounded text-xs space-y-2">
+                          <p><strong>Minimize Near Field:</strong> Use smaller elements or higher frequencies to reduce N when testing thin materials</p>
+                          <p><strong>Work in Far Field:</strong> For flaw detection, position the test zone beyond N where beam behavior is predictable</p>
+                          <p><strong>Account for Water Path:</strong> In immersion testing, near field extends through the water path</p>
+                          <p><strong>Use Dual Element:</strong> For thin materials where near field cannot be avoided, dual element probes provide reliable near-surface inspection</p>
+                        </div>
+                      </div>
+                    </div>
+                  </DialogContent>
+                </Dialog>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">Spread:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{fmt(beamInfo.beamSpread, 1)}°</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-[var(--inst-text-muted)]">λ:</span>
+                <span className="text-[var(--inst-text-secondary)] font-bold text-[9px]">{fmt(toDisplay(beamInfo.wavelength), units === "in" ? 4 : 2)} {unitLabel}</span>
+                <Dialog open={wavelengthDialogOpen} onOpenChange={setWavelengthDialogOpen}>
+                  <DialogTrigger asChild>
+                    <button className="ml-auto text-[var(--inst-accent)] hover:text-[var(--inst-accent-bright)] transition-colors">
+                      <Info className="w-3 h-3" />
+                    </button>
+                  </DialogTrigger>
+                  <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
+                    <DialogHeader>
+                      <DialogTitle>Wavelength (λ) and Its Effects</DialogTitle>
+                      <DialogDescription>
+                        How wavelength affects flaw detection, resolution, and beam characteristics
+                      </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4 text-sm">
+                      <div>
+                        <h3 className="font-semibold mb-2">Formula</h3>
+                        <p className="mb-2">Wavelength is calculated as:</p>
+                        <div className="bg-muted p-3 rounded font-mono text-xs">
+                          <div>λ = V / f</div>
+                        </div>
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          where V is sound velocity in the material (m/s) and f is frequency (MHz)
+                        </p>
+                        <div className="mt-2 bg-blue-50 dark:bg-blue-950 p-3 rounded">
+                          <p className="text-xs">
+                            <strong>Current Calculation:</strong> V = {fmt(effectiveVelocity, 0)} m/s, f = {fmt(transducer.frequency, 1)} MHz<br/>
+                            <strong>Wavelength = {fmt(toDisplay(beamInfo.wavelength), units === "in" ? 4 : 2)} {unitLabel}</strong>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">Effect on Flaw Sizing</h3>
+                        <div className="bg-muted p-3 rounded text-xs space-y-2">
+                          <p><strong>Rayleigh Scattering Region (d &lt; λ/10):</strong> Flaws much smaller than wavelength scatter sound weakly in all directions. Echo amplitude proportional to d⁶. Very small flaws (inclusions, porosity) may not be detected.</p>
+                          <p><strong>Stochastic Region (λ/10 &lt; d &lt; λ):</strong> Intermediate-sized flaws produce echoes with complex phase relationships. Echo amplitude increases rapidly with flaw size but is difficult to predict. Grain scattering becomes significant.</p>
+                          <p><strong>Geometric Region (d &gt; λ):</strong> Large flaws act as geometric reflectors. Echo amplitude depends primarily on flaw area and orientation, not wavelength. Classical beam reflection and refraction apply.</p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">What Can Be Detected</h3>
+                        <ul className="text-xs space-y-1 list-disc list-inside">
+                          <li><strong>λ/2 Rule:</strong> Minimum detectable flaw size is approximately λ/2 under ideal conditions</li>
+                          <li><strong>Practical Detection:</strong> Reliably detect flaws larger than 1-2 wavelengths with good signal-to-noise ratio</li>
+                          <li><strong>Resolution Limit:</strong> Cannot resolve two flaws closer than λ/2 apart (spatial resolution limit)</li>
+                          <li><strong>Current Setup:</strong> Can reliably detect flaws &gt; {fmt(toDisplay(beamInfo.wavelength * 2), units === "in" ? 3 : 1)} {unitLabel} in size</li>
+                        </ul>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">Trade-offs in Frequency Selection</h3>
+                        <div className="space-y-2">
+                          <div className="bg-green-50 dark:bg-green-950 p-3 rounded text-xs">
+                            <p className="font-bold mb-1">High Frequency (Short Wavelength)</p>
+                            <p><strong>Advantages:</strong> Better resolution, detects smaller flaws, shorter near field and dead zone</p>
+                            <p><strong>Disadvantages:</strong> Limited penetration due to attenuation, more grain scattering noise</p>
+                          </div>
+                          <div className="bg-amber-50 dark:bg-amber-950 p-3 rounded text-xs">
+                            <p className="font-bold mb-1">Low Frequency (Long Wavelength)</p>
+                            <p><strong>Advantages:</strong> Maximum penetration, less grain noise, better for coarse-grained materials</p>
+                            <p><strong>Disadvantages:</strong> Poor resolution, misses small flaws, longer near field and dead zone</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">Wavelength Effects on Beam Characteristics</h3>
+                        <ul className="text-xs space-y-1 list-disc list-inside">
+                          <li><strong>Near Field Length:</strong> N = D²f / 4V = D² / 4λ (shorter wavelength = longer near field)</li>
+                          <li><strong>Beam Spread:</strong> sin θ = Kλ / D (longer wavelength = wider beam divergence)</li>
+                          <li><strong>Dead Zone:</strong> Longer wavelength = longer pulse = longer dead zone</li>
+                          <li><strong>Axial Resolution:</strong> Cannot distinguish reflectors closer than λ/2 in depth</li>
+                          <li><strong>Lateral Resolution:</strong> Beam width at a given depth depends on λ</li>
+                        </ul>
+                      </div>
+
+                      <div>
+                        <h3 className="font-semibold mb-2">Practical Guidelines</h3>
+                        <div className="bg-muted p-3 rounded text-xs space-y-2">
+                          <p><strong>For Small Flaws:</strong> Use high frequency (short λ) even if it means limited penetration depth</p>
+                          <p><strong>For Thick/Attenuative Materials:</strong> Use low frequency (long λ) to ensure adequate penetration</p>
+                          <p><strong>For Coarse Grains:</strong> Use longer wavelength (lower frequency) to reduce grain scattering noise</p>
+                          <p><strong>For Critical Detection:</strong> Choose frequency so target flaw size is at least 2λ for reliable detection</p>
+                        </div>
+                      </div>
+                    </div>
+                  </DialogContent>
+                </Dialog>
+              </div>
+              <div className="border-t border-[var(--inst-border-subtle)] pt-1.5 mt-1.5">
+                <div className="text-[var(--inst-text-muted)] mb-1">K-Value:</div>
+                <div className="grid grid-cols-2 gap-1">
+                  {K_VALUES.map((kVal, idx) => (
+                    <button
+                      key={kVal}
+                      onClick={() => setBeamSpreadKValue(kVal)}
+                      className={`px-1.5 py-0.5 rounded text-[8px] font-bold transition-colors ${
+                        beamSpreadKValue === kVal
+                          ? "bg-[var(--inst-accent-15)] text-[var(--inst-accent)]"
+                          : "bg-[var(--inst-tag-bg)] text-[var(--inst-text-muted)] hover:bg-[var(--inst-hover)]"
+                      }`}
+                    >
+                      {K_VALUE_LABELS[idx]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Empty Tab 4 (placeholder) */}
+        <div className="w-1/4">
+          <div className="w-full px-3 py-1.5 bg-[var(--inst-bg-panel)] text-[11px]">
+            {/* Reserved for future use */}
+          </div>
         </div>
       </div>
 

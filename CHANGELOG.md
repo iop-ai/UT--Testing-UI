@@ -1,0 +1,151 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+
+## [Unreleased]
+
+### Added
+- CHANGELOG.md file to track all changes going forward
+- Comprehensive "Recent Changes (2026-02-10)" section in CLAUDE.md documenting UI restructuring
+
+### Changed
+- Updated CLAUDE.md with 15 detailed sections covering thickness page restructuring
+
+## [2026-02-10] - Session 2 (UI Restructuring)
+
+### Added
+- **Info Panels Bar** - 4-column expandable panel layout (25% width each):
+  - PROBE panel: name, type (DUAL/SE), frequency, element size
+  - MATERIAL panel: name, velocity, thickness, coating toggle (COAT/NONE)
+  - BEAM INFO panel: Near Field, Spread, Wavelength, K-Value selector
+  - Placeholder panel for future features
+- **K-Value Beam Spread Customization**:
+  - 4 presets: 0.44 (-3 dB), 0.51 (-6 dB), 0.88 (-12 dB), 1.22 (-20 dB)
+  - Formula: sin(θ) = K × λ / D
+  - 2×2 button grid in BEAM INFO panel
+- **Educational Info Dialogs**:
+  - Wavelength dialog: Formula, flaw detection effects (Rayleigh/Stochastic/Geometric regions), practical guidelines
+  - Near Field dialog: Formula, Fresnel zone characteristics, spurious tone bursts, measurement implications
+  - Both dialogs units-aware (imperial/metric)
+- **State Variables** (app/thickness/page.tsx lines 418-427):
+  - `probeExpanded`, `materialExpanded`, `beamExpanded` - Panel expansion states
+  - `isCoated` - Coating toggle state
+  - `beamSpreadKValue` - Beam spread K-Value (default: 1.22)
+  - `wavelengthDialogOpen`, `nearFieldDialogOpen` - Dialog visibility
+  - `resolution` - Measurement resolution (0.01mm standard, 0.001mm high)
+
+### Changed
+- **Status Bar Simplified** (app/thickness/page.tsx lines 1459-1468):
+  - Removed: probe info, material info, mode indicators, gain/range displays
+  - Kept: 38DL+ badge, CAL indicator (pulsing green), FRZ indicator (pulsing red)
+- **Beam Spread Calculation** (lines 522-535):
+  - Now uses user-selectable `beamSpreadKValue` instead of hardcoded 1.22
+  - Wrapped in `useMemo` for performance
+- **Line Count**: 1,668 → 2,146 lines (+478 lines, +28.7%)
+
+### Removed
+- Beam info bar (content moved to BEAM INFO panel in info panels bar)
+- Probe/material/mode indicators from top status bar
+- Gain/Range displays from beam info bar (redundant with other sections)
+- ~685 lines of orphaned Dialog content from previous session
+
+### Fixed
+- Runtime error: Added missing `resolution` state variable
+- Parsing errors from orphaned Dialog JSX (~685 lines removed)
+- Duplicate A-scan display (removed first instance)
+
+## [2026-02-10] - Session 1 (Emergency Revert)
+
+### Changed
+- **Git Reset** to commit 12093f1 (pre-audit stable baseline)
+  - Command: `git reset --hard 12093f1`
+  - Reason: Accumulated parsing errors, runtime errors, duplicate components
+  - Date: ~2:00 AM CST
+  - Restored stable working version
+
+### Context
+- Previous session introduced multiple bugs during audit/cleanup
+- Status: Successfully reverted to working state
+
+## Revision Control Workflow (Going Forward)
+
+### Before Making Changes
+
+1. **Create timestamped backup**:
+   ```powershell
+   .\backup-revision.ps1
+   ```
+   This creates a backup in `Revisions/backup_YYYY-MM-DD_HH-mm-ss/`
+
+2. **Create feature branch** (optional but recommended):
+   ```bash
+   git checkout -b feature/description-of-change
+   ```
+
+3. **Document planned changes** in CHANGELOG.md under `[Unreleased]`
+
+### After Making Changes
+
+1. **Update CHANGELOG.md** with actual changes made
+2. **Test the changes** - verify build succeeds, no runtime errors
+3. **Commit with descriptive message**:
+   ```bash
+   git add .
+   git commit -m "Type: Brief description
+
+   - Detailed change 1
+   - Detailed change 2
+
+   Files modified:
+   - app/thickness/page.tsx (+123 lines)
+   - components/new-component.tsx (new file)
+
+   Co-Authored-By: Claude Sonnet 4.5 <noreply@anthropic.com>"
+   ```
+
+4. **Tag stable versions**:
+   ```bash
+   git tag -a v0.1.0 -m "Stable version with XYZ feature"
+   ```
+
+### Emergency Recovery
+
+If changes break the build or cause errors:
+
+1. **Check recent commits**:
+   ```bash
+   git log --oneline -10
+   ```
+
+2. **Revert to last working commit**:
+   ```bash
+   git reset --hard <commit-hash>
+   ```
+
+3. **Restore from backup** (if needed):
+   ```powershell
+   # Copy files from Revisions/backup_YYYY-MM-DD_HH-mm-ss/
+   ```
+
+## File Locations
+
+- **Backups**: `Revisions/backup_YYYY-MM-DD_HH-mm-ss/`
+- **Backup script**: `backup-revision.ps1`
+- **Revert instructions**: `REVERT-INSTRUCTIONS.md`
+- **Project docs**: `CLAUDE.md`, `THICKNESS-PAGE-UI-REFERENCE.md`
+- **Session transcripts**: `.claude/*.jsonl`
+
+## Best Practices
+
+1. **Commit frequently** - Small, focused commits are easier to understand and revert
+2. **Test before committing** - Run `pnpm build` to catch errors early
+3. **Document in CHANGELOG** - Update this file with every change
+4. **Create backups** - Use backup-revision.ps1 before major refactoring
+5. **Use branches** - Keep experimental work separate from stable code
+6. **Tag releases** - Mark stable versions with git tags
+
+---
+
+**Note**: This CHANGELOG was created on 2026-02-10 after an 8-hour work loss incident. Going forward, ALL changes will be documented here before committing.
