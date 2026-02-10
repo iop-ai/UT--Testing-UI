@@ -450,7 +450,7 @@ export function AutoCalDialog({
             Quick Auto-Cal
           </DialogTitle>
           <DialogDescription className="text-xs">
-            Epoch 650-style automatic calibration. Select a mode, enter values, and calibrate.
+            Flaw Detector-style automatic calibration. Select a mode, enter values, and calibrate.
           </DialogDescription>
         </DialogHeader>
 

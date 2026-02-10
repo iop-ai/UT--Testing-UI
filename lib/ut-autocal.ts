@@ -1,6 +1,6 @@
-// Epoch 650-style Auto-Calibration Procedures
+// Flaw Detector-style Auto-Calibration Procedures
 // One-touch and automated calibration functions modeled after the
-// Olympus Epoch 650 flaw detector's AUTO-CAL feature set.
+// a flaw detector's AUTO-CAL feature set.
 //
 // Functions:
 //   autoZeroCal          - Automatic probe zero offset from gate reading
@@ -11,7 +11,7 @@
 //   recordDACPoint       - Record a DAC reference echo at known distance
 //   finalizeDACCurve     - Compute DAC + warning/reject curves
 //   convertDACtoTCG      - Convert completed DAC curve to TCG gain points
-//   runAutoCalSequence   - Full Epoch 650 one-touch calibration
+//   runAutoCalSequence   - Full Flaw Detector one-touch calibration
 //   verifyCal            - Check reading against known thickness
 //   getIIWBlockReferences - Standard IIW V1 block reference data
 //
@@ -234,7 +234,7 @@ function clampVelocity(v: number): number {
 // ---------------------------------------------------------------------------
 
 /**
- * Automatic probe zero offset calibration (Epoch 650 AUTO-CAL style).
+ * Automatic probe zero offset calibration (Flaw Detector AUTO-CAL style).
  *
  * How it works:
  *   1. The operator couples on a known-thickness calibration block.
@@ -447,7 +447,7 @@ export function autoVelocityCalTwoPoint(
 /**
  * Calculate display range to show a specified number of backwall echoes.
  *
- * This is the Epoch 650 "Auto-Range" function that sets the time base so
+ * This is the Flaw Detector "Auto-Range" function that sets the time base so
  * the operator can see the desired number of multiples.
  *
  * range = thickness * numEchoes * 1.1  (10% margin)
@@ -483,7 +483,7 @@ export function autoRangeCal(
  * Automatically calculate the gain needed to bring the peak signal in the
  * gate to the target % FSH (default 80%).
  *
- * This is the Epoch 650 "Auto-xx%" function.
+ * This is the Flaw Detector "Auto-xx%" function.
  *
  *   gainAdjustment = 20 * log10(targetFSH / currentPeakAmplitude)
  *   newGain = currentGain + gainAdjustment
@@ -583,7 +583,7 @@ export function recordAutoCalDACPoint(
  * reject curves at the configured offsets.
  *
  * Interpolation is performed in the dB domain (linear in dB vs. time) which
- * matches the Epoch 650 behavior.
+ * matches the Flaw Detector behavior.
  *
  * @param dacSetup - DAC setup with recorded points
  * @returns Finalized AutoCalDACSetup with interpolated curves
@@ -731,11 +731,11 @@ export function convertDACtoTCG(
 }
 
 // ---------------------------------------------------------------------------
-// 7. Epoch 650 One-Touch Cal Sequence
+// 7. Flaw Detector One-Touch Cal Sequence
 // ---------------------------------------------------------------------------
 
 /**
- * Run the full Epoch 650-style automatic calibration sequence.
+ * Run the full Flaw Detector-style automatic calibration sequence.
  *
  * This is the "one-touch" AUTO-CAL procedure:
  *   Step 1: Auto-zero on the thin step of a calibration block

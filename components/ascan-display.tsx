@@ -136,7 +136,7 @@ interface AScanDisplayProps {
   zoomFactor?: number
   enableCursors?: boolean
   materialConfig?: { velocity: number; thickness: number; attenuation: number }
-  // ── Epoch 650 display features ───────────────────────────────────────────
+  // ── Flaw Detector display features ───────────────────────────────────────────
   /** Display mode: normal trace, peak memory accumulation, peak envelope fill, or fill under waveform */
   displayMode?: "normal" | "peak-memory" | "peak-envelope" | "fill"
   /** Grid/graticule style: dot intersections, full lines, or off */
@@ -226,7 +226,7 @@ export function AScanDisplay({
       }
     }
 
-    // Epoch 650 zoomMode prop support
+    // Flaw Detector zoomMode prop support
     if (zoomMode === "gate-a" && gateA?.enabled) {
       // Expand gate A region to fill the display
       const margin = gateA.width * 0.1
@@ -513,7 +513,7 @@ export function AScanDisplay({
       ctx.lineTo(padding.left + plotWidth, centerY)
       ctx.stroke()
     } else if (gridStyle === "dots") {
-      // Epoch 650 dot graticule - only intersection points
+      // Flaw Detector dot graticule - only intersection points
       const dotRadius = 1.2
       ctx.fillStyle = colors.graticuleDot
 
@@ -1159,7 +1159,7 @@ export function AScanDisplay({
       }
     }
 
-    // ── Reference Cursor (Epoch 650 style REF crosshair) ─────────────────
+    // ── Reference Cursor (Flaw Detector style REF crosshair) ─────────────────
     if (refCursor) {
       const refX = timeToX(refCursor.time)
       const refY = ampToY(refCursor.amplitude)
@@ -1341,7 +1341,7 @@ export function AScanDisplay({
       ctx.textAlign = "left"
       ctx.fillText(`ZOOM: Gate ${zoomGate} (${zoomFactor}x)`, padding.left + 4, padding.top + plotHeight - 4)
     } else if (zoomMode !== "off") {
-      // Epoch 650 zoom mode indicator
+      // Flaw Detector zoom mode indicator
       const zoomLabel = zoomMode === "gate-a" ? "Gate A" : zoomMode === "gate-b" ? "Gate B" : "Custom"
       const zoomFactorDisplay = computedZoomFactor >= 1.1 ? `x${computedZoomFactor.toFixed(1)}` : ""
 

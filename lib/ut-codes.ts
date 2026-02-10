@@ -1,5 +1,5 @@
 // Code compliance calculation modules for ultrasonic testing
-// Implements built-in standards matching the Olympus Epoch 650 flaw detector
+// Implements built-in standards matching the a flaw detector
 //
 // Supported standards:
 //   1. AWS D1.1 Structural Welding Code (Steel)

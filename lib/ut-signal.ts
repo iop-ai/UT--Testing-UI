@@ -67,13 +67,13 @@ export interface SignalConfig {
   couplantMaterial?: string                   // key into MATERIAL_DATABASE
   reject?: number                             // % FSH below which signal is suppressed
 
-  // --- Epoch 650 Pulser parameters ---
+  // --- Flaw Detector Pulser parameters ---
   pulserMode?: "spike" | "square-wave"        // Spike vs square wave pulser
   pulseWidth?: number                         // ns (50-500 for square wave)
   pulserVoltage?: number                      // V (100, 200, 300, 400)
   pulserImpedance?: number                    // ohms (50 or 75)
 
-  // --- Epoch 650 Receiver parameters ---
+  // --- Flaw Detector Receiver parameters ---
   receiverMode?: "pe" | "dual" | "thru"       // Pulse-Echo, Dual, Through-transmission
   filter?: "off" | "broadband" | string        // Filter selection (key into EPOCH_FILTERS or "off")
   filterLow?: number                           // MHz - low cutoff for bandpass
@@ -81,13 +81,13 @@ export interface SignalConfig {
   smoothing?: number                           // 0-100%, signal smoothing amount
   // (reject already defined above)
 
-  // --- Epoch 650 Display parameters ---
+  // --- Flaw Detector Display parameters ---
   velocityUnits?: "m/s" | "in/us"             // velocity display units
   dbRef?: number                               // reference level in dB
   displayMode?: "normal" | "peak-memory" | "peak-envelope" | "fill"  // A-scan display modes
   peakMemoryMode?: "peak" | "envelope"         // peak memory sub-mode
 
-  // --- Epoch 650 specific calibration/correction ---
+  // --- Flaw Detector specific calibration/correction ---
   zeroOffset?: number                          // us - probe zero offset
   angleCorrection?: number                     // degrees - refracted angle for depth calc
   curvedSurface?: {                            // curved surface correction
@@ -103,7 +103,7 @@ export interface GateConfig {
   width: number           // us
   threshold: number       // % FSH
   mode: "peak" | "first-crossing" | "max-peak"
-  // --- Epoch 650 gate fields ---
+  // --- Flaw Detector gate fields ---
   alarm?: boolean                                    // gate alarm enabled
   alarmLogic?: "positive" | "negative"               // trigger above or below threshold
   tracking?: "off" | "interface" | "gate-to-gate"    // IF tracking, G2G tracking
@@ -134,7 +134,7 @@ export interface GateMeasurement {
   soundPath: number       // mm
   thickness: number       // mm
   triggered: boolean
-  // --- Epoch 650 measurement fields ---
+  // --- Flaw Detector measurement fields ---
   depth?: number              // angle-corrected depth (mm)
   surfaceDistance?: number     // surface distance for angle beam (mm)
   legNumber?: number           // 1st or 2nd leg
@@ -206,7 +206,7 @@ export interface TransferLossBreakdown {
   totalLinear: number           // final multiplicative factor
 }
 
-/** Epoch 650-style DAC (Distance Amplitude Correction) setup */
+/** Flaw Detector-style DAC (Distance Amplitude Correction) setup */
 export interface DACSetup {
   enabled: boolean
   points: DACPoint[]                                // recorded reference points
@@ -216,7 +216,7 @@ export interface DACSetup {
   referenceGain: number                             // gain at which DAC was set (dB)
 }
 
-/** Epoch 650-style TCG (Time Corrected Gain) setup */
+/** Flaw Detector-style TCG (Time Corrected Gain) setup */
 export interface TCGSetup {
   enabled: boolean
   points: { time: number; gain: number }[]          // gain correction points (us, dB)
@@ -234,7 +234,7 @@ const REFERENCE_TEMPERATURE = 20 // degC
 
 export const MATERIAL_DATABASE: Record<string, MaterialProperties> = {
   // =========================================================================
-  // Metals  (Olympus 38DL PLUS built-in material database)
+  // Metals  (Thickness Gauge built-in material database)
   // =========================================================================
   steel: {
     name: "Carbon Steel",
@@ -904,10 +904,10 @@ export const MATERIAL_VELOCITIES: Record<string, { longitudinal: number; shear: 
 )
 
 // ---------------------------------------------------------------------------
-// Epoch 650 Filter Presets
+// Flaw Detector Filter Presets
 // ---------------------------------------------------------------------------
 
-/** Standard Epoch 650 bandpass filter presets (low/high cutoff in MHz). */
+/** Standard Flaw Detector bandpass filter presets (low/high cutoff in MHz). */
 export const EPOCH_FILTERS: Record<string, { low: number; high: number; label: string }> = {
   "broadband": { low: 0.2, high: 22, label: "Broadband" },
   "0.2-1.2":   { low: 0.2, high: 1.2, label: "0.2-1.2 MHz" },
@@ -920,7 +920,7 @@ export const EPOCH_FILTERS: Record<string, { low: number; high: number; label: s
 }
 
 // ---------------------------------------------------------------------------
-// Epoch 650 Bandpass Filter
+// Flaw Detector Bandpass Filter
 // ---------------------------------------------------------------------------
 
 /**
@@ -934,7 +934,7 @@ export const EPOCH_FILTERS: Record<string, { low: number; high: number; label: s
  * This is a simplified but physically meaningful model suitable for real-time
  * A-scan display. It preserves waveform phase relationships and provides the
  * smooth rolloff characteristic of analog receiver filters used in the
- * Epoch 650.
+ * Flaw Detector.
  *
  * @param waveform   Input waveform (RF or rectified)
  * @param lowMHz     Low cutoff frequency in MHz
@@ -1024,7 +1024,7 @@ export function applyBandpassFilter(
 }
 
 // ---------------------------------------------------------------------------
-// Epoch 650 Angle Beam Depth Calculation
+// Flaw Detector Angle Beam Depth Calculation
 // ---------------------------------------------------------------------------
 
 /**
@@ -1077,7 +1077,7 @@ export function calculateAngleCorrectedDepth(
 }
 
 // ---------------------------------------------------------------------------
-// Epoch 650 Curved Surface Correction
+// Flaw Detector Curved Surface Correction
 // ---------------------------------------------------------------------------
 
 /**
@@ -1553,7 +1553,7 @@ export function interpolateDACGain(dacCurve: DACPoint[], distance: number): numb
 }
 
 // ---------------------------------------------------------------------------
-// Epoch 650-style DAC Setup management
+// Flaw Detector-style DAC Setup management
 // ---------------------------------------------------------------------------
 
 /**
@@ -1567,7 +1567,7 @@ export function interpolateDACGain(dacCurve: DACPoint[], distance: number): numb
  */
 export function addDACPoint(setup: DACSetup, time: number, amplitude: number): DACSetup {
   // Convert time/amplitude to a DACPoint (distance is encoded as time here;
-  // the DACPoint.distance field stores the time value in us for the Epoch 650
+  // the DACPoint.distance field stores the time value in us for the Flaw Detector
   // time-domain DAC model).
   const point: DACPoint = {
     distance: time,       // overloaded: stores time (us) for DACSetup context
@@ -1604,7 +1604,7 @@ export function removeDACPoint(setup: DACSetup, index: number): DACSetup {
  * expected amplitude of a reference-sized reflector at every time position.
  * Between recorded points the amplitude is interpolated in the dB domain
  * (linear interpolation of dB values = polynomial fit on a log scale, which
- * matches the Epoch 650 behaviour).
+ * matches the Flaw Detector behaviour).
  *
  * The first point defines the 0 dB reference level. All subsequent points
  * express their gain offset relative to the first point.
@@ -1713,7 +1713,7 @@ export function getIndicationVsDAC(
 }
 
 // ---------------------------------------------------------------------------
-// Epoch 650-style TCG (Time Corrected Gain)
+// Flaw Detector-style TCG (Time Corrected Gain)
 // ---------------------------------------------------------------------------
 
 /**
@@ -1759,7 +1759,7 @@ export function calculateTCGGain(setup: TCGSetup, time: number): number {
  * Each DAC point's gainDb (the amount of gain that would be needed to bring
  * that reflector back to reference level) becomes a TCG gain correction point.
  * The time for each point is derived from the DACPoint.distance field (which
- * stores time in us in the Epoch 650 model).
+ * stores time in us in the Flaw Detector model).
  *
  * @param dacSetup - The source DACSetup
  * @returns A new TCGSetup with equivalent correction points
@@ -1775,7 +1775,7 @@ export function convertDACtoTCG(dacSetup: DACSetup): TCGSetup {
   // (DAC gainDb is negative because amplitude drops with distance;
   //  TCG gain is the positive correction needed to compensate).
   const tcgPoints = dacSetup.points.map((pt) => ({
-    time: pt.distance,  // DACPoint.distance stores time (us) in Epoch 650 model
+    time: pt.distance,  // DACPoint.distance stores time (us) in Flaw Detector model
     gain: -pt.gainDb,   // invert: DAC records drop, TCG applies boost
   }))
 
@@ -2432,9 +2432,9 @@ export function applyRectification(
 // ---------------------------------------------------------------------------
 
 /**
- * Measure within a gate - Epoch 650-style comprehensive gate measurement.
+ * Measure within a gate - Flaw Detector-style comprehensive gate measurement.
  *
- * Supports all Epoch 650 gate features:
+ * Supports all Flaw Detector gate features:
  *   - Peak, first-crossing, and max-peak detection modes
  *   - Separate trigger level vs. display threshold
  *   - Positive/negative alarm logic
@@ -2450,7 +2450,7 @@ export function applyRectification(
  * GateConfig options are set, keeping backward compatibility.
  *
  * @param waveform  - The A-scan waveform to measure
- * @param gate      - Gate configuration (with optional Epoch 650 fields)
+ * @param gate      - Gate configuration (with optional Flaw Detector fields)
  * @param material  - Material configuration
  * @param velocity  - Sound velocity (m/s)
  * @param refAngleDeg - Optional refracted beam angle in degrees (0 = straight beam)

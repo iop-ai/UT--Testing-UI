@@ -355,7 +355,7 @@ export function SoftkeyMenu({
   ]
 
   // ---------------------------------------------------------------------------
-  // Material velocity lookup table (38DL PLUS style)
+  // Material velocity lookup table (Thickness Gauge style)
   // Velocities in m/s for longitudinal wave mode at 20 deg C
   // ---------------------------------------------------------------------------
   const materialVelocityTable: Record<string, number> = {
@@ -388,7 +388,7 @@ export function SoftkeyMenu({
   }
 
   // ---------------------------------------------------------------------------
-  // SETUP > MATERIAL (38DL PLUS style)
+  // SETUP > MATERIAL (Thickness Gauge style)
   // ---------------------------------------------------------------------------
   const materialParams: ParamDef[] = [
     {
@@ -493,7 +493,7 @@ export function SoftkeyMenu({
   ]
 
   // ---------------------------------------------------------------------------
-  // SETUP > PROBE (38DL PLUS style)
+  // SETUP > PROBE (Thickness Gauge style)
   // ---------------------------------------------------------------------------
 
   // Infer probe type from transducer config
@@ -665,7 +665,7 @@ export function SoftkeyMenu({
   ]
 
   // ---------------------------------------------------------------------------
-  // SETUP > CALIBRATION (Epoch 650 style)
+  // SETUP > CALIBRATION (Flaw Detector style)
   // ---------------------------------------------------------------------------
   const calibrationParams: ParamDef[] = [
     {
@@ -735,7 +735,7 @@ export function SoftkeyMenu({
   ]
 
   // ---------------------------------------------------------------------------
-  // SETUP > DISPLAY (Epoch 650 style)
+  // SETUP > DISPLAY (Flaw Detector style)
   // ---------------------------------------------------------------------------
   const displayParams: ParamDef[] = [
     {
@@ -841,7 +841,7 @@ export function SoftkeyMenu({
   ]
 
   // ---------------------------------------------------------------------------
-  // SETUP > ALARM (Epoch 650 style)
+  // SETUP > ALARM (Flaw Detector style)
   // ---------------------------------------------------------------------------
   const alarmParams: ParamDef[] = [
     {
@@ -911,7 +911,7 @@ export function SoftkeyMenu({
   ]
 
   // ---------------------------------------------------------------------------
-  // SETUP > MEASUREMENTS (Epoch 650 MEAS style)
+  // SETUP > MEASUREMENTS (Flaw Detector MEAS style)
   // ---------------------------------------------------------------------------
   const measurementParams: ParamDef[] = [
     {

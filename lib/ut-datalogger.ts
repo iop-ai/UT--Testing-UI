@@ -1,6 +1,6 @@
-// 38DL PLUS-style Data Logger for Ultrasonic Thickness Gauging
+// Thickness Gauge-style Data Logger for Ultrasonic Thickness Gauging
 //
-// Comprehensive data logger modelled after the Olympus 38DL PLUS instrument.
+// Comprehensive data logger modelled after the a thickness gauge instrument.
 // Provides file management, multiple grid patterns, per-reading storage with
 // full instrument state capture, navigation, statistics, and export.
 //
@@ -21,7 +21,7 @@ const MAX_BSCAN_STRIP_LINES = 500
 // Types
 // ---------------------------------------------------------------------------
 
-/** Grid pattern types matching 38DL PLUS */
+/** Grid pattern types matching Thickness Gauge */
 export type GridPattern =
   | "linear"    // Sequential: ID001, ID002, ...
   | "grid-2d"   // Rows x Columns: A1, A2, B1, B2, ...
@@ -735,7 +735,7 @@ export function getNextEmptyID(file: DataFile): string | null {
 
 /**
  * Advance the cursor to the next empty cell after storing.
- * This is the standard 38DL PLUS behaviour: after logging a reading,
+ * This is the standard Thickness Gauge behaviour: after logging a reading,
  * the cursor automatically moves to the next unstored slot.
  */
 export function advanceCursor(file: DataFile): DataFile {

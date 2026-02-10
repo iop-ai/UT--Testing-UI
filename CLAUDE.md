@@ -173,7 +173,7 @@ Pure React hooks (useState, useMemo, useCallback, useEffect). No Redux/Zustand. 
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ 1. TOP STATUS BAR (38DL+ badge + CAL/FRZ indicators)       │
+│ 1. TOP STATUS BAR (TG badge + CAL/FRZ indicators)          │
 ├────────────┬────────────┬────────────┬──────────────────────┤
 │ 2. INFO PANELS BAR (4 columns @ 25% each)                  │
 │ [PROBE ▶]  │[MATERIAL▶] │[BEAM INFO▶]│[  placeholder  ]    │
@@ -483,5 +483,4 @@ git reset --hard 063a42c
 - 11 orphaned lib files used only by orphaned components
 - `lib/global-units.ts` created but never integrated
 - Local and remote git branches have diverged (needs reconciliation)
-- Status bar badge text is "38DL+" — should be updated to generic name
 - `isCoated` toggle is visual-only (no calculation effect yet)

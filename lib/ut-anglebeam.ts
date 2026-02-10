@@ -1,16 +1,16 @@
-// Angle Beam Calculation Module for Olympus Epoch 650 UT Simulator
+// Angle Beam Calculation Module for Flaw Detector UT Simulator
 // Comprehensive angle beam physics, trigonometric readouts, and code calculations
 //
 // Features modeled:
 //   - Snell's Law: refracted angle, critical angles, reverse wedge angle
 //   - Skip distance: half-skip, full-skip, multi-leg skip tables
-//   - Depth and distance from gate readings (Epoch 650 trigonometric readouts)
+//   - Depth and distance from gate readings (Flaw Detector trigonometric readouts)
 //   - Leg identification with reduced depth and surface offset
 //   - Curved surface correction (CSC) for convex/concave geometries
 //   - AWS D1.1: indication rating, accept/reject per Table 6.2, attenuation factor
 //   - API 5UE: acceptance criteria and lamination detection
 //   - Beam path visualization: path points and beam cone envelope
-//   - Epoch 650 display readouts: SA, DA, S^, V(A), %, dB
+//   - Flaw Detector display readouts: SA, DA, S^, V(A), %, dB
 //
 // All calculations use the same conventions as ut-signal.ts:
 //   Distances in mm, times in us, velocities in m/s, frequencies in MHz,
@@ -186,7 +186,7 @@ export interface BeamConeResult {
   beamSpreadHalfAngle: number
 }
 
-/** Epoch 650 trigonometric display readout values */
+/** Flaw Detector trigonometric display readout values */
 export interface EpochReadings {
   /** SA: Sound path / beam path length (mm or inches) */
   SA: number
@@ -382,7 +382,7 @@ export function calculateFullSkip(thickness: number, angle: number): number {
  * Generate a table of skip distances for legs 1 through N.
  *
  * Each entry gives the cumulative surface distance, sound path, depth, and
- * which surface the beam touches at the end of that leg. The Epoch 650
+ * which surface the beam touches at the end of that leg. The Flaw Detector
  * displays this information for beam path planning.
  *
  * @param thickness - Material thickness in mm
@@ -436,7 +436,7 @@ export function calculateSkipTable(
 /**
  * Calculate the true depth from scanning surface for a given sound path.
  *
- * On the Epoch 650, this is the DA (Depth Angle-corrected) readout:
+ * On the Flaw Detector, this is the DA (Depth Angle-corrected) readout:
  *   trueDepth = soundPath * cos(refractedAngle)
  *
  * This gives the perpendicular depth from the scanning surface.
@@ -452,7 +452,7 @@ export function calculateDepth(soundPath: number, angle: number): number {
 /**
  * Calculate the horizontal surface distance for a given sound path.
  *
- * On the Epoch 650, this is the S^ (Surface Distance) readout:
+ * On the Flaw Detector, this is the S^ (Surface Distance) readout:
  *   surfaceDistance = soundPath * sin(refractedAngle)
  *
  * @param soundPath - Sound path (beam path length) in mm
@@ -467,7 +467,7 @@ export function calculateSurfaceDistance(soundPath: number, angle: number): numb
  * Determine which leg a beam is on and calculate the reduced depth,
  * surface offset, and direction of travel for a given sound path.
  *
- * This is the core function behind the Epoch 650's leg identification and
+ * This is the core function behind the Flaw Detector's leg identification and
  * volume-corrected depth (V(A)) readout.
  *
  * The beam bounces between the scanning and opposite surfaces. Each leg
@@ -517,7 +517,7 @@ export function calculateLegInfo(
   // True depth from the scanning surface
   const trueDepth = depthInLeg
 
-  // Reduced depth: for the Epoch 650 V(A) readout, the "volume-corrected" depth
+  // Reduced depth: for the Flaw Detector V(A) readout, the "volume-corrected" depth
   // is the actual depth from the scanning surface regardless of which leg.
   // This is the same as trueDepth for odd legs. For even legs, the beam is
   // traveling upward, so the reduced depth is measured from the scanning surface.
@@ -545,7 +545,7 @@ export function calculateLegInfo(
 /**
  * Apply curved surface correction to angle beam measurements.
  *
- * The Epoch 650 CSC feature corrects for the geometric error introduced when
+ * The Flaw Detector CSC feature corrects for the geometric error introduced when
  * performing angle beam inspection on curved surfaces (pipes, vessels).
  *
  * On a convex surface (OD inspection), the beam spreads outward, and the
@@ -1234,13 +1234,13 @@ export function generateBeamCone(
 }
 
 // ---------------------------------------------------------------------------
-// 8. Epoch 650 Trigonometric Display Values
+// 8. Flaw Detector Trigonometric Display Values
 // ---------------------------------------------------------------------------
 
 /**
- * Compute the Epoch 650 angle beam readout values from a gate measurement.
+ * Compute the Flaw Detector angle beam readout values from a gate measurement.
  *
- * The Epoch 650 displays the following readings for angle beam probes:
+ * The Flaw Detector displays the following readings for angle beam probes:
  *
  *   SA (Sound Path):     The beam path length (distance along the beam axis)
  *                         This is the raw measurement from the gate.
@@ -1319,7 +1319,7 @@ export function getEpochReadings(
  * for a complete probe setup.
  *
  * This is the "one-stop" configuration function for setting up an angle beam
- * inspection on the Epoch 650.
+ * inspection on the Flaw Detector.
  *
  * @param wedgeAngle - Wedge (incident) angle in degrees
  * @param wedgeMaterial - Key into MATERIAL_DATABASE or WEDGE_MATERIALS (e.g. "perspex")

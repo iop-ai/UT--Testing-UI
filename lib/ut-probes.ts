@@ -1,5 +1,5 @@
-// Olympus Transducer Probe Library
-// Real Olympus NDT transducer catalog with calculated acoustic parameters.
+// Transducer Probe Library
+// NDT transducer catalog with calculated acoustic parameters.
 //
 // Probe families included:
 //   - Contact probes (M-series, A-series, V-series)

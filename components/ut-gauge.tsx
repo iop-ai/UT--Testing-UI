@@ -29,7 +29,7 @@ export type ViewMode =
   | "b-scan"
   | "digits"
 
-/** Olympus 38DL PLUS measurement modes */
+/** Thickness Gauge measurement modes */
 export type MeasurementMode =
   | "standard"
   | "min-max"
@@ -211,7 +211,7 @@ export function UTGauge() {
   // View
   const [viewMode, setViewMode] = useState<ViewMode>("a-scan")
 
-  // Measurement mode (Olympus 38DL PLUS)
+  // Measurement mode (Thickness Gauge)
   const [measurementMode, setMeasurementMode] = useState<MeasurementMode>("standard")
 
   // Menu navigation
@@ -423,7 +423,7 @@ export function UTGauge() {
     }
 
     // Simulate coating detection: model a thin coating layer
-    // In a real 38DL PLUS, the instrument detects the coating/substrate interface
+    // In a real Thickness Gauge, the instrument detects the coating/substrate interface
     // Here we simulate it based on a coating velocity and a small fraction of TOF
     const totalThickness = thicknessMeas.thickness
     // Simulate coating as ~5% of measured value or a fixed small value, whichever is smaller
