@@ -18,12 +18,8 @@ export const metadata: Metadata = {
 
 const navLinks = [
   { href: "/", label: "Home" },
-  { href: "/instrument", label: "Instrument" },
   { href: "/thickness", label: "Thickness" },
-  { href: "/flaw-detection", label: "Flaw Detection" },
-  { href: "/training", label: "Training" },
-  { href: "/tofd", label: "TOFD" },
-  { href: "/weld-inspection", label: "Weld" },
+  { href: "/profile", label: "Profile" },
 ]
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
