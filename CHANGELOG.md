@@ -6,11 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-### Added
+### Fixed
+- **Unit conversion in educational dialogs**: Near Field and Wavelength info dialogs now display velocity in the selected unit system (m/s or in/µs) instead of always showing m/s. Lines 1586, 1668 in page.tsx.
+
+### Changed
+- **Trademark Cleanup**: Replaced all "38DL+", "38DL PLUS", "Epoch 650" brand names with generic "Thickness Gauge" / "Flaw Detector" across all files
+  - UI badge: "38DL+" -> "Thickness Gauge" in thickness page status bar
+  - Comments: "38DL Plus/PLUS" -> "Thickness Gauge", "Epoch 650" -> "Flaw Detector"
+  - Removed "Olympus" from non-probe-catalog comments
+  - Files affected: page.tsx, ascan-display.tsx, softkey-menu.tsx, ut-gauge.tsx, ut-signal.ts, ut-autocal.ts, ut-datalogger.ts, ut-anglebeam.ts, ut-codes.ts, ut-probes.ts, datalogger-panel.tsx, autocal-dialog.tsx
+- **Updated THICKNESS-PAGE-UI-REFERENCE.md**: Comprehensive rewrite with corrected 7-key softkey bar, full parameter lists by menu, calibration key matrix, all state variables with line numbers, type definitions, key functions, auto-gate constants
+- **Enhanced THICKNESS-PAGE-UI-REFERENCE.md** (741 -> 1325 lines): Added signal processing pipeline (3-stage waveform chain), measurement computation (P-E + E-E), unit conversion system, effects pipeline (6 useEffect hooks), calibration state machine flow diagram, keyboard controls detail, derived state table (12 useMemo), visibility conditions summary, CalBlockSVG internals, CalState interface (19 fields), CSS details for all sections, value sources for all displays, expanded parameter lists with sources, instruction text table, sub-component props/CSS
+
+### Added (previous session)
 - CHANGELOG.md file to track all changes going forward
 - Comprehensive "Recent Changes (2026-02-10)" section in CLAUDE.md documenting UI restructuring
 
-### Changed
+### Changed (previous session)
 - Updated CLAUDE.md with 15 detailed sections covering thickness page restructuring
 
 ## [2026-02-10] - Session 2 (UI Restructuring)
@@ -39,7 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 - **Status Bar Simplified** (app/thickness/page.tsx lines 1459-1468):
   - Removed: probe info, material info, mode indicators, gain/range displays
-  - Kept: 38DL+ badge, CAL indicator (pulsing green), FRZ indicator (pulsing red)
+  - Kept: TG badge, CAL indicator (pulsing green), FRZ indicator (pulsing red)
 - **Beam Spread Calculation** (lines 522-535):
   - Now uses user-selectable `beamSpreadKValue` instead of hardcoded 1.22
   - Wrapped in `useMemo` for performance

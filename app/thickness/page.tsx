@@ -38,7 +38,7 @@ import {
 } from "@/lib/ut-calibration"
 
 // ---------------------------------------------------------------------------
-// 38DL Plus measurement modes
+// Thickness Gauge measurement modes
 // ---------------------------------------------------------------------------
 
 type MeasMode = "pe" | "auto-ee" | "manual-ee"
@@ -50,7 +50,7 @@ const MEAS_MODE_LABELS: Record<MeasMode, string> = {
 }
 
 // ---------------------------------------------------------------------------
-// Material presets (38DL Plus style)
+// Material presets (Thickness Gauge style)
 // ---------------------------------------------------------------------------
 
 const MATERIAL_PRESETS = [
@@ -65,7 +65,7 @@ const MATERIAL_PRESETS = [
 ]
 
 // ---------------------------------------------------------------------------
-// Transducer presets (38DL Plus probe library)
+// Transducer presets (Thickness Gauge probe library)
 // ---------------------------------------------------------------------------
 
 const TRANSDUCER_PRESETS = [
@@ -1459,7 +1459,7 @@ export default function ThicknessPage() {
       {/* ===== STATUS BAR (simplified) ===== */}
       <div className="flex-shrink-0 flex items-center justify-between px-3 py-1.5 bg-[var(--inst-bg-alt)] border-b border-[var(--inst-border)] text-[11px]">
         <div className="flex items-center gap-2">
-          <span className="font-bold text-[var(--inst-accent)] text-base tracking-wider">38DL+</span>
+          <span className="font-bold text-[var(--inst-accent)] text-base tracking-wider">Thickness Gauge</span>
         </div>
         <div className="flex items-center gap-2">
           {calActive && <span className="px-2 py-0.5 rounded bg-[var(--inst-stable-bg)] text-[var(--inst-accent)] font-bold animate-pulse">CAL</span>}
@@ -1583,7 +1583,7 @@ export default function ThicknessPage() {
                         <div className="mt-2 bg-blue-50 dark:bg-blue-950 p-3 rounded">
                           <p className="text-xs">
                             <strong>Current Calculation:</strong> D = {fmt(toDisplay(transducer.elementSize), units === "in" ? 2 : 0)} {unitLabel},
-                            f = {fmt(transducer.frequency, 1)} MHz, V = {fmt(effectiveVelocity, 0)} m/s<br/>
+                            f = {fmt(transducer.frequency, 1)} MHz, V = {fmt(velDisplay, velDec)} {velUnit}<br/>
                             <strong>Near Field = {fmt(toDisplay(beamInfo.nearField), units === "in" ? 3 : 1)} {unitLabel}</strong>
                           </p>
                         </div>
@@ -1665,7 +1665,7 @@ export default function ThicknessPage() {
                         </p>
                         <div className="mt-2 bg-blue-50 dark:bg-blue-950 p-3 rounded">
                           <p className="text-xs">
-                            <strong>Current Calculation:</strong> V = {fmt(effectiveVelocity, 0)} m/s, f = {fmt(transducer.frequency, 1)} MHz<br/>
+                            <strong>Current Calculation:</strong> V = {fmt(velDisplay, velDec)} {velUnit}, f = {fmt(transducer.frequency, 1)} MHz<br/>
                             <strong>Wavelength = {fmt(toDisplay(beamInfo.wavelength), units === "in" ? 4 : 2)} {unitLabel}</strong>
                           </p>
                         </div>
