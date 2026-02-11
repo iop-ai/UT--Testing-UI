@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Complete rewrite of THICKNESS-PAGE-UI-REFERENCE.md** — expanded from 1,325 to 1,645 lines with extreme detail:
+  - Added table of contents with 25 linked sections
+  - Documented new docking system (top/left/bottom) with sessionStorage persistence, DockButtons component, layout behavior
+  - Documented extracted InfoPanelsBar sub-component with full 31-property props interface
+  - Updated info panels from 4-column inline to 3-panel dockable layout (MATERIAL, PROBE, BEAM INFO + dock controls)
+  - Added PROBE panel with navigation arrows, wave mode, element size, bandwidth fields
+  - Updated BEAM INFO panel: K-Value changed from 2x2 button grid to range slider
+  - Added curvature field (FLAT) to MATERIAL panel
+  - Updated title from "Thickness Gauge" to "Ultrasonic Thickness Testing (UTT) Simulator"
+  - Updated SETUP submenu: 4 items (removed Probe — now in info panel arrows)
+  - Corrected SetupSub type (removed "probe" value)
+  - Added mount guard and dock initialization to effects pipeline
+  - Updated all line numbers to match current codebase (~2,662 lines)
+  - Added DockButtons and InfoPanelsBar to sub-components section
+
 ### Added
 - **Comprehensive code comments across all 12 active files** — file headers, section markers, and inline annotations explaining intent, physics, data flow, and assumptions. No code changes. Files commented:
   - `app/thickness/page.tsx` — page purpose, 25+ state variables, signal pipeline, measurement modes, calibration workflow, softkey system, auto-gate tracking, keyboard controls
