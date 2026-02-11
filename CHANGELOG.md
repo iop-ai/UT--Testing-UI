@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- **Dockable Info Panels Bar**: Info panels (Material, Probe, Beam Info) can now be docked to 3 positions: top (default, horizontal), left (vertical sidebar, 220px), or bottom (horizontal). Dock position is persisted to sessionStorage across page reloads.
+- **Dock control buttons**: Two icon buttons (using lucide-react PanelTop/PanelLeft/PanelBottom) allow switching between dock positions. Buttons appear in the 4th column (top/bottom) or in a sidebar header (left).
+- **Neumorphic panel styling**: New CSS utility classes for info panels — `.info-tab-header` with outer shadow, top-edge highlight, expanded state via `data-expanded` attribute, animated chevron rotation; `.info-panel-content` with inset shadow; `.info-panel-field` / `-label` / `-value` for consistent field layout.
+- **CSS variables**: 4 new `--inst-panel-*` tokens in both light and dark themes: `--inst-panel-shadow-outer`, `--inst-panel-shadow-inset`, `--inst-panel-highlight`, `--inst-panel-tab-active-bg`.
+
+### Changed
+- **Info Panels Bar extracted**: Moved ~300 lines of inline panel JSX into a separate `InfoPanelsBar` sub-component with typed props interface for cleaner architecture.
+- **Layout restructured**: Page layout now wraps thickness readout + A-scan in a "middle section" div that switches between `flex-col` (top/bottom dock) and `flex-row` (left dock) for proper sidebar layout.
+- **Panel styling upgraded**: Replaced inline Tailwind classes on tab headers, content areas, and field rows with semantic CSS classes (`.info-tab-header`, `.info-panel-content`, `.info-panel-field`, etc.).
+- **Chevron animation**: Panel expand/collapse indicator now uses CSS `transition-transform` with 90deg rotation instead of swapping between ▶/▼ characters.
+
 ### Changed
 - **Probe selection moved to info panel**: Probe cycling (prev/next buttons) now lives in the PROBE info panel header instead of SETUP > Probe submenu. Removed "Probe" from SETUP softkey menu and parameter panel. Probe panel label changed from "Name:" to "Probe:" with ◀/▶ navigation buttons.
 - **Probe panel fields**: Renamed "Freq" to "Frequency", "Size" to "Element Size". Added Wave Mode and Bandwidth fields. Removed frequency from probe preset names (e.g., "D790-SM 5 MHz" → "D790-SM"). Reordered: Probe → Frequency → Type → Wave Mode → Element Size → Bandwidth. Decoupled probe selection from rectification — changing probe no longer resets rectification.

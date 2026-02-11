@@ -146,6 +146,12 @@
   --inst-purple:          #7c3aed;
   --inst-purple-bg:       rgba(124, 58, 237, 0.12);
 
+  /* Info panel neumorphic tokens */
+  --inst-panel-shadow-outer:  0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --inst-panel-shadow-inset:  inset 0 1px 3px rgba(0, 0, 0, 0.06);
+  --inst-panel-highlight:     rgba(255, 255, 255, 0.7);
+  --inst-panel-tab-active-bg: rgba(8, 145, 178, 0.08);
+
   /* Legacy instrument chrome aliases (backward compat) */
   --instrument-bezel:           #1e2232;
   --instrument-bezel-highlight: #2e3448;
@@ -273,6 +279,12 @@
   --inst-green-bg:        rgba(68, 204, 136, 0.20);
   --inst-purple:          #cc88ee;
   --inst-purple-bg:       rgba(170, 68, 204, 0.20);
+
+  /* Info panel neumorphic tokens (dark) */
+  --inst-panel-shadow-outer:  0 1px 4px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.2);
+  --inst-panel-shadow-inset:  inset 0 1px 4px rgba(0, 0, 0, 0.3);
+  --inst-panel-highlight:     rgba(255, 255, 255, 0.04);
+  --inst-panel-tab-active-bg: rgba(0, 212, 170, 0.10);
 }
 
 @theme inline {
@@ -834,6 +846,149 @@
 
 .panel-transition {
   transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* =============================================================================
+   Info Panel Neumorphic Styling
+   ============================================================================= */
+
+.info-tab-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--inst-bg-panel);
+  box-shadow: var(--inst-panel-shadow-outer);
+  border-top: 1px solid var(--inst-panel-highlight);
+  font-size: var(--text-panel-title);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--inst-text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.info-tab-header:hover {
+  background: var(--inst-hover);
+  color: var(--inst-text-secondary);
+}
+
+.info-tab-header[data-expanded="true"] {
+  background: var(--inst-panel-tab-active-bg);
+  color: var(--inst-text);
+  border-bottom: 1px solid var(--inst-border-subtle);
+}
+
+.info-tab-header .chevron {
+  display: inline-block;
+  transition: transform 0.2s ease;
+  color: var(--inst-accent);
+  font-size: 10px;
+}
+
+.info-tab-header[data-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+.info-panel-content {
+  padding: 8px 10px;
+  background: var(--inst-bg-inset);
+  box-shadow: var(--inst-panel-shadow-inset);
+  border-radius: 0 0 4px 4px;
+}
+
+.info-panel-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+}
+
+.info-panel-field-label {
+  color: var(--inst-text-muted);
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.info-panel-field-value {
+  color: var(--inst-text-secondary);
+  font-weight: 700;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* =============================================================================
+   Info Panel Dock Positions
+   ============================================================================= */
+
+.info-panels-container {
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+
+.info-panels-dock-top {
+  display: flex;
+  flex-direction: row;
+  border-bottom: 1px solid var(--inst-border);
+}
+
+.info-panels-dock-top > .info-panel-column {
+  width: 25%;
+  border-right: 1px solid var(--inst-border);
+}
+
+.info-panels-dock-top > .info-panel-column:last-child {
+  border-right: none;
+}
+
+.info-panels-dock-left {
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  min-width: 220px;
+  border-right: 1px solid var(--inst-border);
+  overflow-y: auto;
+}
+
+.info-panels-dock-left > .info-panel-column {
+  border-bottom: 1px solid var(--inst-border);
+}
+
+.info-panels-dock-bottom {
+  display: flex;
+  flex-direction: row;
+  border-top: 1px solid var(--inst-border);
+}
+
+.info-panels-dock-bottom > .info-panel-column {
+  width: 25%;
+  border-right: 1px solid var(--inst-border);
+}
+
+.info-panels-dock-bottom > .info-panel-column:last-child {
+  border-right: none;
+}
+
+.dock-control-btn {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: var(--inst-bg-panel);
+  box-shadow: var(--inst-panel-shadow-outer);
+  border: 1px solid var(--inst-border-subtle);
+  color: var(--inst-text-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.dock-control-btn:hover {
+  color: var(--inst-accent);
+  background: var(--inst-hover);
 }
 
 /* Scan surface cursor */
