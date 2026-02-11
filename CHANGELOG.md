@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Removed
+- **Dead code cleanup**: Removed 113 orphaned/unused files (~46,000 lines) left behind from deleted pages
+  - 13 lib files: ut-settings, ut-worker, ut-autocal, ut-weld, ut-anglebeam, ut-probes, ut-tofd, ut-codes, ut-dgs, ut-datalog, ut-datalogger, ut-corrosion, ut-export
+  - 7 hooks: use-keyboard-controls, use-instrument-sounds, use-settings, use-signal-worker, use-animation-frame, use-toast, use-mobile
+  - 37 orphaned components: ut-gauge, ut-instrument, softkey-menu, calibration-wizard, autocal-dialog, training-platform, training-panel, tofd-display, weld-overlay, flaw-detector-readout, thickness-readout, measurement-readout, bscan-display, cscan-display, spectrum-display, dgs-diagram, corrosion-map, code-compliance-panel, data-log-panel, datalogger-panel, plan-view, app-nav, collapsible-panel, control-panel, display-controls, gate-panel, instrument-controls, instrument-header, instrument-status-bar, keyboard-overlay, material-panel, mode-switch, preset-selector, readout-bar, settings-panel, status-bar, transducer-panel
+  - 56 unused shadcn/ui components (kept only dialog.tsx)
+  - Empty hooks/ directory removed
+- Full backup preserved in `Revisions/backup_2026-02-10_19-07-26/`
+
 ### Added
 - **Dockable Info Panels Bar**: Info panels (Material, Probe, Beam Info) can now be docked to 3 positions: top (default, horizontal), left (vertical sidebar, 220px), or bottom (horizontal). Dock position is persisted to sessionStorage across page reloads.
 - **Dock control buttons**: Two icon buttons (using lucide-react PanelTop/PanelLeft/PanelBottom) allow switching between dock positions. Buttons appear in the 4th column (top/bottom) or in a sidebar header (left).
