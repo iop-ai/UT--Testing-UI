@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- **Comprehensive code comments across all 12 active files** — file headers, section markers, and inline annotations explaining intent, physics, data flow, and assumptions. No code changes. Files commented:
+  - `app/thickness/page.tsx` — page purpose, 25+ state variables, signal pipeline, measurement modes, calibration workflow, softkey system, auto-gate tracking, keyboard controls
+  - `lib/ut-signal.ts` — full signal chain, 17 physics models, material database legend, waveform generation, gate measurement, noise models
+  - `lib/ut-calibration.ts` — zero offset math, velocity calibration, DAC/TCG, drift validation, calibration workflow (5-step)
+  - `lib/ut-materials.ts` — material/couplant/transducer databases, beam physics (near field, spread, wavelength)
+  - `components/ascan-display.tsx` — 10-stage rendering pipeline, theme awareness, UT display concepts
+  - `app/globals.css` — 18 CSS sections, theme variable strategy, instrument chrome classes
+  - `app/layout.tsx`, `app/page.tsx`, `app/profile/page.tsx` — page purpose, data flow
+  - `components/theme-provider.tsx`, `components/theme-toggle.tsx` — mount guard, theme config
+  - `components/ui/dialog.tsx`, `lib/utils.ts` — shadcn/ui usage note, cn() helper
+
 ### Removed
 - **Dead code cleanup**: Removed 113 orphaned/unused files (~46,000 lines) left behind from deleted pages
   - 13 lib files: ut-settings, ut-worker, ut-autocal, ut-weld, ut-anglebeam, ut-probes, ut-tofd, ut-codes, ut-dgs, ut-datalog, ut-datalogger, ut-corrosion, ut-export

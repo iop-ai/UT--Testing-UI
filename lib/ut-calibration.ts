@@ -1,18 +1,85 @@
-// Ultrasonic Testing Calibration Engine
-// Comprehensive calibration calculation library for UT instruments
-//
-// Calibration procedures modeled:
-//   - Zero offset (probe delay) calibration (single-point and two-point)
-//   - Velocity calibration (single-point and two-point)
-//   - Range calibration from calibration block steps
-//   - Sensitivity calibration: DAC setup, TCG computation, reference level
-//   - Linearity verification (amplitude and time-base)
-//   - Angle beam calibration (angle verification, index point, beam profile)
-//   - Calibration validation / drift detection
-//   - Calibration storage (save / load)
-//
-// All calculations use the same physics conventions as ut-signal.ts:
-//   - Distances in mm, times in us, velocities in m/s, frequencies in MHz
+/**
+ * ============================================================================
+ * ut-calibration.ts — Calibration Mathematics for the Ultrasonic Thickness Gauge
+ * ============================================================================
+ *
+ * This module implements the full calibration pipeline for UT thickness gauging:
+ *
+ *   1. Zero Offset Calculation   — Compensate for the time delay through the
+ *      transducer wear plate, delay line, and couplant layer before sound enters
+ *      the test piece. This "probe delay" must be subtracted from every raw TOF
+ *      measurement to get the true material travel time.
+ *
+ *   2. Velocity Calibration      — Determine the speed of sound in the specific
+ *      material under test, so that TOF can be converted to thickness accurately.
+ *
+ *   3. Range Setup               — Configure the A-scan display time base so that
+ *      the full screen covers the desired inspection depth.
+ *
+ *   4. DAC Curves                — Distance Amplitude Correction: a curve plotted
+ *      on the A-scan showing the expected amplitude of a constant-size reference
+ *      reflector at any distance. Compensates for beam spread + attenuation.
+ *
+ *   5. TCG (Time Corrected Gain) — The electronic inverse of DAC: gain is swept
+ *      as a function of time so that equal reflectors produce equal screen heights
+ *      regardless of depth.
+ *
+ *   6. Drift Validation          — Periodic checks that the calibration has not
+ *      drifted beyond tolerance due to temperature change, couplant drying, cable
+ *      movement, or other environmental factors.
+ *
+ * ---------------------------------------------------------------------------
+ * Calibration Workflow (as used by the thickness page):
+ *
+ *   SELECT BLOCK  — Choose a calibration block with known step thicknesses
+ *                   (5-step wedge, 4-step block, or Tipsey block).
+ *
+ *   DO ZERO       — Two-point zero: couple on the thin step, capture TOF;
+ *                   couple on the thick step, capture TOF. The algorithm
+ *                   solves two simultaneous equations to find BOTH the probe
+ *                   delay and the material velocity at once.
+ *
+ *   CAL VEL       — Fine-tune velocity on a known thickness (single-point),
+ *                   or use the two-point result from DO ZERO.
+ *
+ *   CAL ZERO      — Single-point refinement of probe delay using the now-known
+ *                   velocity.
+ *
+ *   APPLY         — Store calibrated values (probeDelay, velocity) and begin
+ *                   inspection. The instrument subtracts probeDelay from every
+ *                   raw TOF before computing thickness.
+ *
+ * ---------------------------------------------------------------------------
+ * Unit Conventions (shared with ut-signal.ts):
+ *   - Distances: mm
+ *   - Time: microseconds (us)
+ *   - Velocity: m/s
+ *   - Frequency: MHz
+ *   - Amplitude: % FSH (Full Scale Height, 0–100)
+ *   - Gain / attenuation: dB
+ *
+ * ---------------------------------------------------------------------------
+ * Key Assumptions:
+ *   - Two-point zero uses thin and thick steps to solve for both zero offset
+ *     and velocity simultaneously, eliminating the circular dependency between
+ *     the two unknowns.
+ *   - "Zero offset" (probe delay) is the total time the sound pulse spends
+ *     traveling through the transducer's wear plate / delay line and the
+ *     couplant layer — i.e., everything before the front surface of the test
+ *     piece. It is constant for a given probe + couplant combination and must
+ *     be subtracted from every raw TOF measurement.
+ *   - DAC interpolation is performed in the dB domain (log-linear) because
+ *     beam spread and attenuation are exponential processes.
+ *   - Calibration validity has both an accuracy component (drift tolerance)
+ *     and a time component (hours since last verification).
+ * ============================================================================
+ */
+
+// ---------------------------------------------------------------------------
+// Imports from the physics engine (ut-signal.ts)
+// ---------------------------------------------------------------------------
+// Core physics functions: TOF ↔ thickness conversion, dB ↔ linear amplitude,
+// beam geometry, and the material property database.
 
 import {
   type TransducerConfig,
@@ -32,10 +99,22 @@ import {
 } from "./ut-signal"
 
 // ---------------------------------------------------------------------------
-// Exported type definitions
+// Exported Type Definitions
 // ---------------------------------------------------------------------------
+// These interfaces model every artifact of a UT calibration session:
+//   - CalibrationSetup: the top-level container holding all results
+//   - CalibrationEquipment: probe, instrument, cable, couplant, block ID
+//   - CalibrationStep: a single step in the guided wizard workflow
+//   - CalibrationResult: pass/fail outcome of a single measurement check
+//   - ZeroOffsetResult / VelocityCalResult / RangeCalResult: per-parameter results
+//   - DACSetup / DACPointRecord / DACCurvePoint: DAC curve construction
+//   - TCGPoint: time-corrected gain sweep points
+//   - SensitivitySetup: DAC or TCG or simple reference gain
+//   - AngleBeamResult: angle verification, index point, beam profile
+//   - LinearityResult / LinearityCheckData: amplitude & time-base linearity
+//   - CalibrationValidation / CalibrationCheckRecord: drift tracking
 
-/** Complete calibration setup - all parameters needed to reproduce a calibration */
+/** Complete calibration setup — all parameters needed to reproduce a calibration */
 export interface CalibrationSetup {
   id: string
   name: string
@@ -272,6 +351,24 @@ export interface CalibrationCheckRecord {
 // ---------------------------------------------------------------------------
 // Zero Offset Calibration
 // ---------------------------------------------------------------------------
+//
+// "Zero offset" (also called "probe delay") is the time the ultrasonic pulse
+// spends traveling through the transducer's protective wear plate (or delay
+// line) and the couplant film before it reaches the front surface of the test
+// piece. Every raw TOF measurement includes this extra travel time, so it
+// must be subtracted to get the true round-trip time in the material.
+//
+// Two methods are provided:
+//
+//   Two-point (preferred for thickness gauging):
+//     Measure TOF on two known thicknesses. Solving the pair of equations
+//     yields both probe delay AND material velocity — no prior knowledge of
+//     either is needed. This is the standard "DO ZERO" step in the calibration
+//     workflow.
+//
+//   Single-point:
+//     Requires the velocity to already be known. Measures one known thickness
+//     and computes probeDelay = measuredTOF − expectedTOF.
 
 /**
  * Two-point zero offset calibration.
@@ -321,8 +418,8 @@ export function calculateZeroOffsetTwoPoint(
   const probeDelay = tof_1 - materialTOF1
 
   return {
-    probeDelay: Math.max(0, probeDelay),
-    velocity: Math.max(500, Math.min(15000, velocity)),
+    probeDelay: Math.max(0, probeDelay),   // Probe delay can never be negative
+    velocity: Math.max(500, Math.min(15000, velocity)),  // Clamp to physically plausible range (rubber ~500, diamond ~15000 m/s)
   }
 }
 
@@ -354,6 +451,18 @@ export function applyZeroOffset(rawTOF: number, probeDelay: number): number {
 // ---------------------------------------------------------------------------
 // Velocity Calibration
 // ---------------------------------------------------------------------------
+//
+// Sound velocity varies by material, alloy composition, grain structure, and
+// temperature. Accurate thickness = accurate velocity. Three approaches:
+//
+//   Two-point: Identical math to two-point zero — solves for V and probe delay
+//     simultaneously from two known thicknesses.
+//
+//   Single-point: Given a known probe delay, measure one known thickness and
+//     compute V = 2 × thickness / correctedTOF.
+//
+//   Known-material: Look up nominal velocity from the material database (least
+//     accurate, used as a starting point before calibration).
 
 /**
  * Two-point velocity calibration.
@@ -387,7 +496,7 @@ export function calculateVelocitySinglePoint(
 ): { velocity: number } {
   const correctedTOF = measuredTOF - probeDelay
   if (correctedTOF <= 0) {
-    return { velocity: 5900 } // fallback
+    return { velocity: 5900 } // Fallback to steel longitudinal velocity if TOF is nonsensical
   }
   // velocity = 2 * thickness / TOF -- with thickness in mm, TOF in us, result in m/s
   // V = (2 * T_mm) / (TOF_us * 1e-6) * 1e-3 = (2 * T_mm * 1000) / TOF_us
@@ -410,6 +519,11 @@ export function calculateCorrectedThickness(
 // ---------------------------------------------------------------------------
 // Range Calibration
 // ---------------------------------------------------------------------------
+//
+// The A-scan display has a fixed number of horizontal divisions (typically 10).
+// Range calibration maps those divisions to real-world distance so that an echo
+// at position X on screen corresponds to thickness X. The display start delay
+// is set to the probe delay so the A-scan begins at the front surface.
 
 /**
  * Calculate display range parameters.
@@ -472,8 +586,26 @@ export function verifyRange(
 }
 
 // ---------------------------------------------------------------------------
-// Sensitivity Calibration - DAC
+// Sensitivity Calibration — DAC (Distance Amplitude Correction)
 // ---------------------------------------------------------------------------
+//
+// As sound travels deeper into a material, the echo from an equal-size
+// reflector gets weaker due to beam spread, material attenuation, and
+// interface losses. A DAC curve compensates for this by plotting the expected
+// amplitude of the reference reflector (e.g., 1.5 mm SDH) at every depth.
+//
+// Construction:
+//   1. The operator scans reference reflectors (SDH, FBH, or notch) at
+//      multiple distances in a calibration block.
+//   2. At each reflector, the echo is maximized and the amplitude + gain
+//      are recorded as a DACPointRecord.
+//   3. The points are normalized to a common gain level and interpolated
+//      in the dB domain (log-linear) to produce a smooth curve.
+//   4. Warning curves at +6 dB, -6 dB, and -14 dB (evaluation level) are
+//      generated as offsets from the primary DAC curve.
+//
+// The DAC curve is drawn on the A-scan so the operator can compare any
+// indication amplitude directly against the reference level at that depth.
 
 /**
  * Create a new empty DAC setup with default reference reflector.
@@ -605,8 +737,10 @@ export function recalculateDACCurve(dac: DACSetup): DACSetup {
     }
   }
 
-  // Normalize all points to the same gain level
-  // Use the first point as the reference gain
+  // Normalize all points to a common gain level so amplitudes are comparable.
+  // The operator may have adjusted gain between reflectors (e.g., to keep
+  // deeper echoes on screen), so each recorded amplitude must be corrected
+  // back to the first point's gain setting before interpolation.
   const refGain = recorded[0].gain
   const normalizedPoints = recorded.map((p) => {
     const gainDiff = p.gain - refGain
@@ -677,7 +811,12 @@ export function recalculateDACCurve(dac: DACSetup): DACSetup {
 
 /**
  * Interpolate DAC amplitude at a given distance using recorded points.
- * Uses log-linear interpolation (linear in dB vs distance).
+ *
+ * Uses log-linear interpolation (linear in dB vs distance) because sound
+ * attenuation and beam spread are exponential — a straight line in dB space
+ * corresponds to the physical amplitude decay curve. Beyond the recorded
+ * range, the last segment's slope is extrapolated (up to 1.5× the max
+ * recorded distance).
  */
 function interpolateDACAmplitude(
   points: DACPointRecord[],
@@ -726,8 +865,20 @@ function interpolateDACAmplitude(
 }
 
 // ---------------------------------------------------------------------------
-// Sensitivity Calibration - TCG
+// Sensitivity Calibration — TCG (Time Corrected Gain)
 // ---------------------------------------------------------------------------
+//
+// TCG is the electronic complement of DAC. Instead of drawing a reference
+// curve on the screen and asking the operator to compare visually, TCG
+// applies a time-varying gain ramp to the receiver amplifier so that equal
+// reflectors at any depth produce the SAME screen height automatically.
+//
+// TCG gain at time t equals the DAC gain correction at the corresponding
+// sound path distance. The conversion from DAC points to TCG is:
+//   tcg_gain(t) = dB difference between the DAC amplitude at that distance
+//                 and the reference amplitude.
+//
+// TCG can also be set manually by the operator (source: "manual").
 
 /**
  * Calculate TCG (Time Corrected Gain) points from a DAC setup.
@@ -745,8 +896,10 @@ export function calculateTCGFromDAC(
 ): TCGPoint[] {
   if (dac.curve.length === 0) return []
 
+  // Down-sample the DAC curve (every 5th point + last) to avoid excessive TCG
+  // breakpoints; the receiver gain ramp interpolates smoothly between them.
   return dac.curve
-    .filter((_, i) => i % 5 === 0 || i === dac.curve.length - 1) // sample every 5th point
+    .filter((_, i) => i % 5 === 0 || i === dac.curve.length - 1)
     .map((cp) => {
       const timeUs = calculateTOF(cp.distance, velocity) + probeDelay
       return {
@@ -803,7 +956,9 @@ export function interpolateTCGGain(tcgPoints: TCGPoint[], time: number): number 
  * Set reference level from a known reflector.
  *
  * The operator adjusts gain until the reflector echo reaches the desired % FSH,
- * then records that gain as the reference level.
+ * then records that gain as the reference level. This establishes the baseline
+ * sensitivity: all subsequent amplitude comparisons are relative to this gain
+ * setting and target FSH (typically 80%).
  */
 export function setReferenceLevel(
   measuredAmplitude: number,     // % FSH of reflector echo
@@ -820,6 +975,18 @@ export function setReferenceLevel(
 // ---------------------------------------------------------------------------
 // Linearity Checks
 // ---------------------------------------------------------------------------
+//
+// Before trusting calibration results, the instrument's amplifier and time
+// base must be verified for linearity:
+//
+//   Amplitude linearity: a 6 dB gain increase should exactly double the
+//     screen height. Deviations indicate amplifier non-linearity.
+//
+//   Time-base linearity: successive backwall echoes (1st, 2nd, 3rd, 4th)
+//     from a flat calibration block should be evenly spaced in time.
+//     Uneven spacing indicates time-base distortion.
+//
+// Both checks return pass/fail against configurable tolerances.
 
 /**
  * Check amplitude linearity.
@@ -898,7 +1065,8 @@ export function checkTimeBaseLinearity(
     }
   }
 
-  // Calculate the fundamental interval (should be TOF of first echo)
+  // The first echo defines the fundamental interval; each subsequent echo
+  // should arrive at exactly N × baseInterval if the time base is linear.
   const baseInterval = measuredTOFs[0]
 
   const points = measuredTOFs.map((tof, i) => {
@@ -926,6 +1094,19 @@ export function checkTimeBaseLinearity(
 // ---------------------------------------------------------------------------
 // Angle Beam Calibration
 // ---------------------------------------------------------------------------
+//
+// Angle beam probes refract sound into the test piece at a specified angle
+// (typically 45, 60, or 70 degrees shear wave in steel). Calibration verifies:
+//
+//   - Actual refracted angle matches the nominal angle (IIW block radius method)
+//   - Index point: the beam exit point on the probe, measured on the IIW block
+//   - Beam profile: -6 dB and -20 dB beam widths from scanning across an SDH
+//   - Skip distance: surface distance for a full V-path reflection
+//   - Snell's law refraction: incident angle in wedge → refracted angle in material
+//
+// NOTE: These functions are primarily used by the (currently orphaned) flaw
+// detection and weld inspection pages, not by the thickness gauge. They are
+// retained for completeness and future re-integration.
 
 /**
  * Verify probe angle on IIW V1 block.
@@ -1080,6 +1261,8 @@ export function calculateRefractedAngle(
   const incidentRad = incidentAngle * (Math.PI / 180)
   const sinRefracted = (materialVelocity / wedgeVelocity) * Math.sin(incidentRad)
 
+  // Total internal reflection: the refracted angle would exceed 90 degrees,
+  // meaning no energy is transmitted into the material at this mode.
   if (sinRefracted >= 1) {
     return { refractedAngle: 90, totalReflection: true }
   }
@@ -1091,6 +1274,20 @@ export function calculateRefractedAngle(
 // ---------------------------------------------------------------------------
 // Calibration Validation / Drift Detection
 // ---------------------------------------------------------------------------
+//
+// UT codes (ASME V, EN 12668, AWS D1.1) require periodic verification that
+// the calibration has not drifted. Drift can occur due to:
+//   - Temperature change (velocity is temperature-dependent)
+//   - Couplant drying out or changing viscosity
+//   - Cable connector loosening
+//   - Probe wear over time
+//
+// Validation checks compare a current measurement against the expected value
+// and flag drift if the difference exceeds tolerance. A time-based expiration
+// (default 8 hours) also triggers recalibration regardless of accuracy.
+//
+// The CalibrationValidation object maintains a running log of all checks
+// performed during an inspection session.
 
 /**
  * Create a new calibration validation tracker.
@@ -1153,7 +1350,8 @@ export function validateCalibration(
     notes,
   }
 
-  // Check time limit
+  // Check time limit — most codes require recalibration every 4–8 hours
+  // or at the start of each shift, whichever is shorter.
   const hoursSinceLastCal = (Date.now() - validation.lastCheckedAt) / (1000 * 60 * 60)
   const timeExpired = hoursSinceLastCal > validation.tolerances.timeLimitHours
 
@@ -1204,8 +1402,15 @@ export function formatCalibrationTimer(calibratedAt: number, timeLimitHours: num
 }
 
 // ---------------------------------------------------------------------------
-// Calibration Storage
+// Calibration Storage (localStorage persistence)
 // ---------------------------------------------------------------------------
+//
+// Calibration setups are serialized to JSON and stored in localStorage under
+// the key pattern "ut-cal-{id}". A separate index key "ut-cal-index" keeps
+// a list of all saved calibration IDs for enumeration.
+//
+// Import/export as JSON strings allows calibrations to be shared between
+// operators or printed as a formal calibration record.
 
 /**
  * Create a new calibration setup with defaults.
@@ -1217,7 +1422,7 @@ export function createCalibrationSetup(name: string = "New Calibration"): Calibr
     name,
     createdAt: now,
     updatedAt: now,
-    expiresAt: now + 8 * 60 * 60 * 1000, // 8 hours default
+    expiresAt: now + 8 * 60 * 60 * 1000, // 8-hour default validity (typical code requirement)
     operator: "",
     standard: "",
     equipment: {
@@ -1363,6 +1568,19 @@ export function importCalibrationJSON(json: string): CalibrationSetup | null {
 // ---------------------------------------------------------------------------
 // Wizard Step Factory
 // ---------------------------------------------------------------------------
+//
+// The calibration wizard guides the operator through a 7-step sequence:
+//
+//   Step 1: Equipment Setup       — Identify probe, instrument, block
+//   Step 2: Zero Offset           — Two-point zero on thin + thick steps
+//   Step 3: Velocity              — Verify or adjust material velocity
+//   Step 4: Range                 — Set A-scan display range
+//   Step 5: Sensitivity (DAC/TCG) — Record reference reflectors (optional)
+//   Step 6: Verification          — Confirm accuracy on known reference
+//   Step 7: Save                  — Name, tag with operator/standard, persist
+//
+// Each step tracks its status (pending → in-progress → completed/failed),
+// measurements captured, and validation outcome.
 
 /**
  * Generate the complete set of calibration wizard steps.
@@ -1494,6 +1712,16 @@ export function createWizardSteps(): CalibrationStep[] {
 // ---------------------------------------------------------------------------
 // Transfer Correction
 // ---------------------------------------------------------------------------
+//
+// Calibration blocks have smooth, machined surfaces. Real test pieces often
+// have rough, corroded, painted, or curved surfaces that couple less sound
+// energy. Transfer correction quantifies this difference in dB so that the
+// reference sensitivity established on the calibration block can be applied
+// to the actual inspection surface.
+//
+// Measured by comparing backwall amplitude from both surfaces at the same
+// thickness and gain setting. The difference (always positive, since the
+// cal block couples better) is added to the scanning gain.
 
 /**
  * Calculate surface transfer correction.
@@ -1518,8 +1746,19 @@ export function calculateTransferCorrection(
 }
 
 // ---------------------------------------------------------------------------
-// Auto-detection helpers (for smart wizard prompts)
+// Auto-detection Helpers (for smart wizard prompts)
 // ---------------------------------------------------------------------------
+//
+// These utilities support the calibration wizard by automatically detecting
+// when the operator has achieved a stable coupling and captured a valid echo:
+//
+//   isEchoCaptured()      — Checks a sliding window of recent amplitude
+//                           readings to determine if the echo is above
+//                           threshold AND stable (low variation).
+//
+//   suggestGatePosition() — Given an expected thickness, calculates where
+//                           the backwall echo should appear in time and
+//                           suggests gate start/width with 15% margin.
 
 /**
  * Detect if a gate has captured a stable echo.
@@ -1537,6 +1776,10 @@ export function isEchoCaptured(
     return { captured: false, stable: false, averageAmplitude: 0 }
   }
 
+  // Analyze the most recent readings for both threshold and stability.
+  // Stability is measured as max deviation from the mean, expressed as a
+  // percentage — if the echo is "rocking" due to poor coupling, variation
+  // will be high and the reading should not be captured.
   const recent = recentAmplitudes.slice(-stabilityWindow)
   const avg = recent.reduce((a, b) => a + b, 0) / recent.length
   const maxDev = Math.max(...recent.map((a) => Math.abs(a - avg)))
@@ -1560,8 +1803,9 @@ export function suggestGatePosition(
   probeDelay: number = 0,        // us
 ): { start: number; width: number } {
   const expectedTOF = calculateTOF(expectedThickness, velocity) + probeDelay
-  // Gate starts slightly before expected echo, wide enough to capture it
-  const margin = expectedTOF * 0.15 // 15% margin
+  // Gate starts slightly before expected echo, wide enough to capture it.
+  // 15% margin accounts for velocity uncertainty and probe delay estimation.
+  const margin = expectedTOF * 0.15
   return {
     start: Math.max(0.5, expectedTOF - margin),
     width: margin * 2.5,
@@ -1569,8 +1813,19 @@ export function suggestGatePosition(
 }
 
 // ---------------------------------------------------------------------------
-// Calibration report generation
+// Calibration Report Generation
 // ---------------------------------------------------------------------------
+//
+// Produces a plain-text calibration record suitable for printing or archiving.
+// Includes all required fields per typical UT inspection codes:
+//   - Equipment identification (instrument, probe, cable, couplant, block)
+//   - Zero offset method and probe delay value
+//   - Calibrated velocity
+//   - Display range and resolution
+//   - Sensitivity setup (DAC points, reference gain, transfer correction)
+//   - Angle beam data (if applicable)
+//   - Linearity check results (if performed)
+//   - Overall calibration validity status
 
 /**
  * Generate a text-based calibration report suitable for printing.

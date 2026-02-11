@@ -1,29 +1,70 @@
-// Ultrasonic signal model and physics calculations
-// Comprehensive NDT physics simulator with transfer-function signal chain modeling
-//
-// Signal chain: Pulser -> Transducer (TX) -> Couplant -> Material -> Reflector
-//            -> Material -> Couplant -> Transducer (RX) -> Receiver -> Display
-//
-// Physics models included:
-//   - Near-field (Fresnel zone) calculation
-//   - Beam spread / divergence
-//   - Acoustic impedance and reflection/transmission at interfaces
-//   - Frequency-dependent attenuation (alpha = alpha0 * f^n)
-//   - Gabor wavelet pulse model with realistic bandwidth
-//   - Dead zone (initial pulse ringdown)
-//   - Coupling quality effects
-//   - Surface roughness scattering
-//   - Temperature-dependent velocity
-//   - Grain scattering (structural) noise
-//   - Mode conversion at interfaces
-//   - Diffraction corrections for finite reflectors
-//   - DAC (Distance Amplitude Correction)
-//   - Full transfer function signal chain
+/**
+ * ut-signal.ts — Core physics engine for the UT simulator
+ *
+ * This is the central physics module for the entire NDT training platform.
+ * It models the complete ultrasonic signal chain from electrical excitation
+ * through acoustic propagation to displayed waveform, producing realistic
+ * A-scan waveforms suitable for training and demonstration purposes.
+ *
+ * Signal chain (pulse-echo mode):
+ *   Pulser (electrical spike/square-wave)
+ *     -> Transducer TX (piezoelectric conversion, bandwidth shaping)
+ *       -> Couplant layer (impedance matching, transmission loss)
+ *         -> Material bulk (attenuation, beam spread, grain scattering)
+ *           -> Reflector (backwall / flaw — impedance mismatch reflection)
+ *         -> Material return path (same losses applied again)
+ *       -> Couplant exit
+ *     -> Transducer RX (receive, bandwidth filtering)
+ *   -> Receiver electronics (gain, DAC/TCG, reject, rectification)
+ *     -> Display (A-scan waveform array)
+ *
+ * Physics models included:
+ *   - Near-field (Fresnel zone): N = D^2 f / (4v), with amplitude oscillation model
+ *   - Beam spread / divergence: sin(theta) = K * lambda / D
+ *   - Acoustic impedance: Z = rho * v, with reflection/transmission coefficients
+ *   - Frequency-dependent attenuation: alpha(f) = alpha0 * (f/f_ref)^n
+ *   - Gabor wavelet pulse model: Gaussian-modulated sinusoid with asymmetric damping
+ *   - Dead zone (initial pulse ringdown with frequency chirp)
+ *   - Coupling quality effects (couplant impedance + coverage factor)
+ *   - Surface roughness scattering (Ogilvy model approximation)
+ *   - Temperature-dependent velocity: v(T) = v(T_ref) + coeff * (T - T_ref)
+ *   - Grain scattering noise (Rayleigh / stochastic / geometric regimes)
+ *   - Mode conversion at interfaces (simplified Zoeppritz)
+ *   - Diffraction corrections for finite reflectors vs beam cross-section
+ *   - DAC (Distance Amplitude Correction) with dB-domain interpolation
+ *   - TCG (Time Corrected Gain) — gain-vs-time equivalent of DAC
+ *   - Full transfer function breakdown (per-echo loss budget)
+ *
+ * Consumed by: thickness page, ascan-display component, calibration module,
+ *              useSignalWorker hook, and ~20 other components.
+ *
+ * Key design decisions:
+ *   - All internal units: mm, m/s, MHz, us, dB, MRayl, kg/m^3
+ *   - 60% FSH calibration normalisation ensures the first backwall echo
+ *     appears at 60% full-screen height at 0 dB gain (matching real instruments)
+ *   - Sample rate fixed at 100 points/us for A-scan generation
+ *   - Seeded PRNG for grain noise gives reproducible-within-frame waveforms
+ *     while still varying between simulation updates
+ *   - Backward-compatible: original function signatures preserved; new fields optional
+ */
 
-// ---------------------------------------------------------------------------
-// Interfaces  (all original fields preserved; new fields are optional)
+// ===========================================================================
+// SECTION 1: Type Definitions
+// ===========================================================================
+//
+// Core interfaces that define the input/output contracts for the physics engine.
+// These types flow from the thickness page (and other consumers) into the
+// signal generation and measurement functions.
+//
+// Data flow: Page state -> TransducerConfig + MaterialConfig + SignalConfig
+//            -> generateAScan() -> WaveformPoint[]
+//            -> measureGate() -> GateMeasurement
+//
+// All original fields are preserved for backward compatibility.
+// New fields are optional and default to sensible values when absent.
 // ---------------------------------------------------------------------------
 
+/** Transducer (probe) configuration — defines the sound source characteristics */
 export interface TransducerConfig {
   frequency: number       // MHz
   elementSize: number     // mm (diameter for circular, side for square)
@@ -37,6 +78,7 @@ export interface TransducerConfig {
   wearPlateVelocity?: number                  // m/s in wear plate material
 }
 
+/** Test material configuration — defines the medium the sound travels through */
 export interface MaterialConfig {
   velocity: number        // m/s (longitudinal or shear based on wave mode)
   thickness: number       // mm
@@ -52,6 +94,11 @@ export interface MaterialConfig {
   temperatureCoefficient?: number             // (m/s) / degC  velocity change per degree
 }
 
+/**
+ * Signal / instrument configuration — controls the receiver, display, and pulser.
+ * This is the largest config interface because it models the full instrument
+ * front-panel controls (gain, range, delay, rectification, filters, etc.)
+ */
 export interface SignalConfig {
   gain: number            // dB
   range: number           // mm (sound path range)
@@ -97,6 +144,11 @@ export interface SignalConfig {
   }
 }
 
+/**
+ * Gate configuration — defines a time window on the A-scan for automated measurement.
+ * Gates detect echoes by monitoring amplitude within a specified time range.
+ * The thickness page uses Gate A for pulse-echo and Gates A+B for echo-echo modes.
+ */
 export interface GateConfig {
   enabled: boolean
   start: number           // us
@@ -114,6 +166,7 @@ export interface GateConfig {
   triggerLevel?: number                              // % - separate trigger level from display threshold
 }
 
+/** Internal echo descriptor — used during A-scan generation to track individual echoes */
 export interface EchoData {
   time: number            // us
   amplitude: number       // 0-1
@@ -123,11 +176,13 @@ export interface EchoData {
   transferLossDb?: number // total transfer loss applied to this echo
 }
 
+/** Single sample in the A-scan waveform — the primary output of generateAScan() */
 export interface WaveformPoint {
   time: number            // us
   amplitude: number       // -1 to 1 for RF, 0 to 1 for rectified
 }
 
+/** Result of gate measurement — the primary output of measureGate() */
 export interface GateMeasurement {
   peakAmplitude: number   // % FSH
   peakTime: number        // us
@@ -144,10 +199,14 @@ export interface GateMeasurement {
 }
 
 // ---------------------------------------------------------------------------
-// New interfaces
+// Extended interfaces — physics result types and database schemas
 // ---------------------------------------------------------------------------
 
-/** Comprehensive material entry for the material database */
+/**
+ * Comprehensive material entry for the material database.
+ * All acoustic properties are at 20 degC reference temperature unless noted.
+ * Impedance values are pre-computed (Z = density * velocity / 1e6) for performance.
+ */
 export interface MaterialProperties {
   name: string
   longitudinalVelocity: number       // m/s at 20 degC
@@ -193,7 +252,11 @@ export interface DACPoint {
   amplitude: number  // linear amplitude at this distance (0-1)
 }
 
-/** Transfer function loss breakdown for a single echo path */
+/**
+ * Transfer function loss breakdown for a single echo path.
+ * Itemises every loss mechanism in the signal chain so that each echo's
+ * amplitude can be traced back to its physical causes. Used by calculateTransferLoss().
+ */
 export interface TransferLossBreakdown {
   beamSpreadDb: number
   attenuationDb: number
@@ -228,13 +291,36 @@ export interface TCGSetup {
 
 const REFERENCE_TEMPERATURE = 20 // degC
 
-// ---------------------------------------------------------------------------
-// Material Database  (densities from ASM / CRC handbooks, impedances computed)
+// ===========================================================================
+// SECTION 2: Material Database (70+ materials)
+// ===========================================================================
+//
+// Comprehensive acoustic property database sourced from ASM International
+// and CRC Handbook of Chemistry & Physics reference data.
+//
+// MaterialProperties fields:
+//   longitudinalVelocity  — Longitudinal wave speed at 20 degC (m/s)
+//   shearVelocity         — Shear wave speed at 20 degC (m/s); 0 for liquids
+//   density               — Mass density (kg/m^3)
+//   acousticImpedanceLongitudinal — Z_L = density * v_L / 1e6 (MRayl, pre-computed)
+//   acousticImpedanceShear        — Z_S = density * v_S / 1e6 (MRayl, pre-computed)
+//   attenuationCoeff      — Attenuation at 5 MHz longitudinal (dB/mm)
+//   attenuationExponent   — Frequency power law exponent n: alpha(f) = alpha0 * (f/f_ref)^n
+//                           n~1.0 for metals (absorption-dominated)
+//                           n~1.5-2.0 for polymers/composites (scattering-dominated)
+//   temperatureCoeffLongitudinal — Velocity change per degC for longitudinal waves (m/s/degC)
+//                                  Negative for most solids (velocity decreases with temp)
+//                                  Positive for water below ~74 degC (anomalous)
+//   temperatureCoeffShear        — Same for shear waves (m/s/degC)
+//   grainSizeMm           — Typical grain diameter (mm); affects structural noise model
+//                           0 for amorphous materials (glass, plastics, liquids)
+//
+// Categories: Metals, Cast Irons, Plastics/Polymers, Ceramics/Glass, Liquids, Composites
 // ---------------------------------------------------------------------------
 
 export const MATERIAL_DATABASE: Record<string, MaterialProperties> = {
   // =========================================================================
-  // Metals  (Thickness Gauge built-in material database)
+  // Metals — Wrought alloys commonly inspected in industrial NDT
   // =========================================================================
   steel: {
     name: "Carbon Steel",
@@ -563,7 +649,7 @@ export const MATERIAL_DATABASE: Record<string, MaterialProperties> = {
   },
 
   // =========================================================================
-  // Cast Irons
+  // Cast Irons — High attenuation and scattering; challenging UT materials
   // =========================================================================
   "cast-iron": {
     name: "Gray Cast Iron",
@@ -606,7 +692,7 @@ export const MATERIAL_DATABASE: Record<string, MaterialProperties> = {
   },
 
   // =========================================================================
-  // Plastics / Polymers
+  // Plastics / Polymers — Low impedance, high attenuation, strong temp sensitivity
   // =========================================================================
   plastic: {
     name: "HDPE",
@@ -727,7 +813,7 @@ export const MATERIAL_DATABASE: Record<string, MaterialProperties> = {
   },
 
   // =========================================================================
-  // Ceramics / Glass
+  // Ceramics / Glass — Very low attenuation, high velocity, amorphous (no grains)
   // =========================================================================
   glass: {
     name: "Glass (Soda-Lime)",
@@ -796,7 +882,8 @@ export const MATERIAL_DATABASE: Record<string, MaterialProperties> = {
   },
 
   // =========================================================================
-  // Liquids (for immersion testing / couplant)
+  // Liquids — No shear wave propagation (v_S = 0). Used as couplants and
+  // for immersion testing path calculations.
   // =========================================================================
   water: {
     name: "Water (20C)",
@@ -852,7 +939,8 @@ export const MATERIAL_DATABASE: Record<string, MaterialProperties> = {
   },
 
   // =========================================================================
-  // Composites
+  // Composites — Anisotropic in practice; values here are quasi-isotropic averages.
+  // Real composite inspection requires ply-by-ply modelling.
   // =========================================================================
   cfrp: {
     name: "CFRP (Quasi-Isotropic)",
@@ -895,7 +983,11 @@ export const MATERIAL_DATABASE: Record<string, MaterialProperties> = {
   },
 }
 
-// Legacy velocity-only lookup (backward compatible)
+/**
+ * Legacy velocity-only lookup — backward compatible adapter.
+ * Auto-generated from MATERIAL_DATABASE so older code that only needs
+ * longitudinal/shear velocities can use the original { longitudinal, shear } shape.
+ */
 export const MATERIAL_VELOCITIES: Record<string, { longitudinal: number; shear: number }> = Object.fromEntries(
   Object.entries(MATERIAL_DATABASE).map(([key, mat]) => [
     key,
@@ -903,11 +995,17 @@ export const MATERIAL_VELOCITIES: Record<string, { longitudinal: number; shear: 
   ]),
 )
 
-// ---------------------------------------------------------------------------
-// Flaw Detector Filter Presets
+// ===========================================================================
+// SECTION 3: Receiver Filter Presets
+// ===========================================================================
+//
+// Bandpass filters model the analog receiver filtering stage of a flaw detector.
+// Each preset defines a passband in MHz. The filter shapes the received signal
+// to reject out-of-band noise while preserving the echo content at the
+// transducer's operating frequency.
 // ---------------------------------------------------------------------------
 
-/** Standard Flaw Detector bandpass filter presets (low/high cutoff in MHz). */
+/** Standard flaw detector bandpass filter presets (low/high cutoff in MHz). */
 export const EPOCH_FILTERS: Record<string, { low: number; high: number; label: string }> = {
   "broadband": { low: 0.2, high: 22, label: "Broadband" },
   "0.2-1.2":   { low: 0.2, high: 1.2, label: "0.2-1.2 MHz" },
@@ -919,8 +1017,17 @@ export const EPOCH_FILTERS: Record<string, { low: number; high: number; label: s
   "8-22":      { low: 8,   high: 22,  label: "8-22 MHz" },
 }
 
-// ---------------------------------------------------------------------------
-// Flaw Detector Bandpass Filter
+// ===========================================================================
+// SECTION 4: Bandpass Filter (Frequency-Domain)
+// ===========================================================================
+//
+// Implements a simplified DFT-based bandpass filter with raised-cosine rolloff.
+// This is O(N^2) — adequate for real-time A-scan display (~1000-3000 points)
+// but would need FFT for larger datasets.
+//
+// The filter preserves phase relationships and provides smooth rolloff
+// characteristic of analog receiver filters, avoiding the ringing artifacts
+// that a brick-wall filter would produce.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1023,8 +1130,20 @@ export function applyBandpassFilter(
   }))
 }
 
-// ---------------------------------------------------------------------------
-// Flaw Detector Angle Beam Depth Calculation
+// ===========================================================================
+// SECTION 5: Angle Beam and Curved Surface Geometry
+// ===========================================================================
+//
+// These functions handle geometric corrections for non-straight-beam
+// inspections (angle beam wedges, curved pipe surfaces). They convert
+// between measured sound path length and actual reflector position.
+//
+// For angle beam: the sound follows a zig-zag (V-path) between entry
+// and back surfaces. The leg number tracks which segment of the path
+// the reflector lies on.
+//
+// For curved surfaces: the sagitta correction accounts for the geometric
+// difference between a flat-plate assumption and the actual curved wall.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1174,8 +1293,22 @@ export function applyCurvedSurfaceCorrection(
   return { correctedDepth, correctedSurfaceDist }
 }
 
-// ---------------------------------------------------------------------------
-// Fundamental physics utility functions
+// ===========================================================================
+// SECTION 6: Fundamental Physics Functions
+// ===========================================================================
+//
+// Core acoustic physics calculations used throughout the signal chain.
+// Each function models a single physical phenomenon and is composed into
+// the full transfer function by calculateTransferLoss().
+//
+// Key formulas:
+//   Acoustic impedance:  Z = rho * v                    [MRayl]
+//   Near-field length:   N = D^2 * f / (4 * v)          [mm]
+//   Beam spread:         sin(theta) = K * lambda / D     [degrees]
+//   Reflection coeff:    R = (Z2 - Z1) / (Z2 + Z1)      [dimensionless]
+//   Attenuation:         alpha(f) = alpha0 * (f/f_ref)^n [dB/mm]
+//   Surface roughness:   loss ~ (2*pi*Ra/lambda)^2       [dB]
+//   Temperature corr:    v(T) = v(Tref) + coeff*(T-Tref) [m/s]
 // ---------------------------------------------------------------------------
 
 /** Calculate acoustic impedance Z = rho * v (returns MRayl = 10^6 kg/(m^2 s)) */
@@ -1188,6 +1321,14 @@ export function calculateAcousticImpedance(density: number, velocity: number): n
  *   N = D^2 * f / (4 * v)
  * where D = element diameter (mm), f = frequency (MHz), v = velocity (m/s).
  * Returns N in mm.
+ *
+ * The near field is the region directly in front of the transducer where
+ * constructive/destructive interference causes non-monotonic pressure variation.
+ * Within this zone, echo amplitudes are unreliable — a key reason why the
+ * dead zone exists on real instruments.
+ *
+ * Edge case: Very small elements at low frequency can yield N < 1 mm, which
+ * effectively means the transducer has no useful near field.
  */
 export function calculateNearField(
   elementDiameter: number,
@@ -1203,8 +1344,13 @@ export function calculateNearField(
 
 /**
  * Calculate beam half-angle spread (divergence) for a circular piston source.
- *   sin(theta) = 1.22 * lambda / D
- * Returns half-angle in degrees.
+ *   sin(theta) = K * lambda / D
+ * Here K = 1.22 (null-to-null, -20 dB beam edge — the widest common definition).
+ * The thickness page allows the user to select other K values:
+ *   K=0.44 (-3 dB), K=0.51 (-6 dB), K=0.88 (-12 dB), K=1.22 (-20 dB)
+ *
+ * Returns half-angle in degrees. Clamped to 90 degrees when sinTheta >= 1,
+ * which can happen for very small elements or very low frequencies.
  */
 export function calculateBeamSpread(
   elementDiameter: number,   // mm
@@ -1295,14 +1441,17 @@ export function calculateInterfaceCoefficients(
 }
 
 /**
- * Mode conversion estimate at an interface.
- * At normal incidence mode conversion is zero. This provides a simplified
- * model for slight misalignment (small angle theta from normal).
- * Returns fraction of energy converted to the other mode (0-1).
+ * Mode conversion estimate at an interface (simplified Zoeppritz approximation).
  *
- * For a longitudinal wave hitting a solid-solid interface at angle theta:
- *   The converted shear amplitude is proportional to sin(2*theta_L)*cos(2*theta_S)
- *   This is a simplified Zoeppritz approximation for small angles.
+ * At normal incidence (0 degrees), mode conversion is zero — all energy stays
+ * in the same wave mode. As incidence angle increases, some longitudinal energy
+ * converts to shear (or vice versa). The full Zoeppritz equations are complex;
+ * this uses a simplified model suitable for small angles and training purposes.
+ *
+ * The 0.3 empirical scaling factor prevents over-estimation at moderate angles
+ * where the simplified model diverges from the exact solution.
+ *
+ * Returns fraction of energy converted to the other mode (0-1).
  */
 export function estimateModeConversion(
   incidentAngleDeg: number,
@@ -1344,9 +1493,16 @@ export function calculateDiffractionCorrection(
 
 /**
  * Near-field amplitude correction.
- * In the near field, pressure varies non-monotonically due to constructive /
- * destructive interference. This simplified model applies a correction factor
- * that accounts for the last axial maximum at d = N and oscillations before it.
+ *
+ * In the near field (d < N), on-axis pressure varies non-monotonically due to
+ * constructive/destructive interference from the finite aperture. The exact
+ * pattern depends on the square of the Fresnel integral, but we use a
+ * computationally cheaper model:
+ *   - Envelope increases as sqrt(d/N) toward the last axial maximum at d = N
+ *   - Small-amplitude sinusoidal ripple superimposed (3x spatial frequency)
+ *   - Correction can exceed 1.0 near N (the last axial maximum is a pressure peak)
+ *
+ * In the far field (d > N), pressure drops as 1/d (inverse distance law).
  *
  * Returns an object with the correction factor and whether we are in the near field.
  */
@@ -1419,14 +1575,20 @@ export function calculateFrequencyDependentAttenuation(
 }
 
 /**
- * Surface roughness scattering loss.
- * Rough surfaces scatter ultrasonic energy, reducing the specular reflection.
- * Loss depends on the ratio of roughness to wavelength:
- *   loss_dB ~ 8.68 * (2 * pi * Ra * cos(theta) / lambda)^2
- * For normal incidence (cos(theta) = 1) and moderate roughness.
+ * Surface roughness scattering loss (Ogilvy model approximation).
  *
- * Ra: arithmetic mean roughness in micrometres
- * Returns one-way loss in dB (multiply by 2 for entry+exit on pulse-echo).
+ * Rough surfaces scatter ultrasonic energy away from the specular direction,
+ * reducing the coherent echo amplitude. The loss depends on the ratio of
+ * surface roughness to acoustic wavelength:
+ *   loss_dB ~ 8.686 * (k * Ra)^2
+ * where k = 2*pi/lambda is the wave number and Ra is the arithmetic mean
+ * roughness in metres.
+ *
+ * This model is valid for Ra << lambda (Rayleigh roughness criterion).
+ * For very rough surfaces (Ra approaching lambda), the model over-estimates
+ * loss, but such surfaces are rarely inspectable in practice.
+ *
+ * Returns one-way loss in dB. The caller doubles this for pulse-echo round trip.
  */
 export function calculateRoughnessLoss(
   roughnessRa: number,        // micrometres
@@ -1480,12 +1642,28 @@ export function calculateCouplingLoss(
   return -10 * Math.log10(effectiveTransmission)
 }
 
-// ---------------------------------------------------------------------------
-// DAC (Distance Amplitude Correction)
+// ===========================================================================
+// SECTION 7: DAC (Distance Amplitude Correction)
+// ===========================================================================
+//
+// DAC compensates for the natural amplitude drop of echoes with increasing
+// distance. A reference reflector (e.g., side-drilled hole) is measured at
+// multiple depths. The DAC curve connects these reference amplitudes, allowing
+// the inspector to compare indications at any depth against the reference size.
+//
+// Two implementations exist here:
+//   1. Distance-domain DAC (generateDACCurve / interpolateDACGain) — used by
+//      the physics-based transfer loss model. Points are indexed by distance (mm).
+//   2. Time-domain DAC (DACSetup / addDACPoint / recalculateDACCurve) — used by
+//      the flaw detector UI. Points are indexed by time (us) and interpolated
+//      in the dB domain to match real instrument behavior.
+//
+// DAC and TCG are mathematically equivalent: DAC draws a curve on the display;
+// TCG modifies the gain vs. time so the A-scan itself is corrected.
 // ---------------------------------------------------------------------------
 
 /**
- * Generate a DAC curve from reference points.
+ * Generate a DAC curve from reference points (distance-domain model).
  * Each reference point specifies a distance and the expected amplitude of an
  * equal-size reflector at that distance. The DAC curve provides gain corrections
  * to make such reflectors appear at equal screen height.
@@ -1553,7 +1731,11 @@ export function interpolateDACGain(dacCurve: DACPoint[], distance: number): numb
 }
 
 // ---------------------------------------------------------------------------
-// Flaw Detector-style DAC Setup management
+// Flaw Detector-style DAC Setup management (time-domain model)
+// ---------------------------------------------------------------------------
+// NOTE: In this subsection, DACPoint.distance is overloaded to store time (us)
+// rather than distance (mm). This allows the same DACPoint type to serve both
+// the distance-domain and time-domain DAC models.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1712,8 +1894,18 @@ export function getIndicationVsDAC(
   return linearToDb(measuredAmplitude) - linearToDb(dacAmplitude)
 }
 
-// ---------------------------------------------------------------------------
-// Flaw Detector-style TCG (Time Corrected Gain)
+// ===========================================================================
+// SECTION 8: TCG (Time Corrected Gain)
+// ===========================================================================
+//
+// TCG applies a time-varying gain to the received signal, producing a
+// "flattened" A-scan where equal-sized reflectors appear at equal amplitude
+// regardless of depth. This is the gain-domain equivalent of the DAC display
+// curve — instead of drawing a reference line on the screen, TCG modifies
+// the signal itself.
+//
+// TCG points are linearly interpolated in the dB domain (matching real
+// instrument behavior). convertDACtoTCG() bridges the two representations.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1814,14 +2006,35 @@ export function applyTCG(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Transfer function: compute total loss for an echo path
+// ===========================================================================
+// SECTION 9: Transfer Function (Full Signal Chain Loss Budget)
+// ===========================================================================
+//
+// This is the heart of the physics engine. calculateTransferLoss() computes
+// the total amplitude loss for a single echo by summing all loss mechanisms:
+//
+//   1. Beam spread loss (1/r beyond near field)
+//   2. Frequency-dependent material attenuation (absorption + scattering)
+//   3. Coupling loss (couplant-material impedance mismatch + coverage quality)
+//   4. Interface reflection losses (reserved for multi-layer — currently 0)
+//   5. Surface roughness scattering
+//   6. Diffraction correction (finite reflector vs beam cross-section)
+//   7. Near-field amplitude correction (oscillating pressure in Fresnel zone)
+//
+// The result is a TransferLossBreakdown that itemises each contribution,
+// enabling debugging and educational display of the loss budget.
+//
+// The totalLinear factor is clamped to [0, 2] for numerical safety —
+// values > 1 can occur due to near-field constructive interference.
 // ---------------------------------------------------------------------------
 
 /**
  * Compute the complete transfer function loss for a single echo.
  * Models the full signal chain: pulser -> transducer -> couplant -> material
  *   -> reflector -> material -> couplant -> transducer -> receiver.
+ *
+ * Assumption: pulse-echo mode (sound enters and exits through the same surface).
+ * For through-transmission, coupling loss would only apply once, not twice.
  */
 export function calculateTransferLoss(
   distance: number,              // mm, one-way sound path to reflector
@@ -1902,8 +2115,25 @@ export function calculateTransferLoss(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Noise models
+// ===========================================================================
+// SECTION 10: Noise Models
+// ===========================================================================
+//
+// Two noise sources are modelled:
+//
+// 1. Grain scattering (structural) noise — caused by acoustic scattering at
+//    grain boundaries within the material. This is the dominant noise source
+//    in coarse-grained metals (cast iron, austenitic stainless steel). The
+//    scattering regime depends on grain-size-to-wavelength ratio:
+//      Rayleigh:    d << lambda  -> noise ~ (d/lambda)^3  (weak)
+//      Stochastic:  d ~  lambda  -> noise ~ (d/lambda)    (moderate)
+//      Geometric:   d >> lambda  -> noise ~ constant      (strong)
+//
+// 2. Electronic noise — white noise from receiver amplifier. Small constant
+//    contribution (5% of noise floor), independent of material properties.
+//
+// Both are scaled by the instrument gain (gainFactor) so they respond
+// realistically to gain changes.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1967,8 +2197,25 @@ export function calculateGrainNoise(
   return noise
 }
 
-// ---------------------------------------------------------------------------
-// Pulse generation  (Gabor wavelet model)
+// ===========================================================================
+// SECTION 11: Pulse Generation (Gabor Wavelet Model)
+// ===========================================================================
+//
+// Each echo in the A-scan is rendered as a Gabor wavelet: a Gaussian-modulated
+// sinusoidal burst. This is the standard analytical model for ultrasonic pulses
+// because it captures:
+//   - Finite bandwidth (controlled by Gaussian width sigma)
+//   - Correct phase behavior (sinusoidal carrier)
+//   - Asymmetric ringdown (exponential decay after centre, controlled by damping)
+//
+// The bandwidth setting maps to fractional bandwidth (-6 dB):
+//   narrow ~30% -> long ringing pulse (good penetration, poor resolution)
+//   medium ~60% -> balanced
+//   wide  ~100% -> short pulse (poor penetration, good resolution)
+//
+// The returned function is a closure: call it with any time value to get
+// the instantaneous amplitude. This allows efficient superposition of
+// multiple echoes during waveform generation.
 // ---------------------------------------------------------------------------
 
 /**
@@ -2027,8 +2274,21 @@ export function generatePulse(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Dead zone modelling
+// ===========================================================================
+// SECTION 12: Dead Zone Modelling
+// ===========================================================================
+//
+// The dead zone is the region immediately after the initial pulse where the
+// transducer is still ringing down and cannot detect near-surface echoes.
+// Its extent depends on:
+//   - Bandwidth: wide bandwidth -> fewer ringdown cycles -> shorter dead zone
+//   - Damping: high damping -> faster decay -> shorter dead zone
+//   - Frequency: higher frequency -> shorter period -> shorter dead zone (in mm)
+//
+// For dual-element probes, the dead zone is largely eliminated because the
+// transmit and receive elements are separate (no ringdown on the receiver).
+// The thickness page handles this by zeroing amplitudes within the dead zone
+// when isDual is true (cleanWaveform in page.tsx).
 // ---------------------------------------------------------------------------
 
 /**
@@ -2058,8 +2318,18 @@ export function calculateDeadZone(
   return { deadZoneMm, deadZoneUs }
 }
 
-// ---------------------------------------------------------------------------
-// Core legacy functions (signatures preserved, physics improved)
+// ===========================================================================
+// SECTION 13: Core Legacy Functions
+// ===========================================================================
+//
+// These are the original utility functions from the first version of the
+// physics engine. Their signatures are preserved for backward compatibility —
+// many components import and use them directly.
+//
+// Unit conversions are critical here:
+//   - Thickness in mm, velocity in m/s, TOF in us
+//   - The factor of 1000 converts between mm and m (or us and s)
+//   - The factor of 2 accounts for round-trip (pulse-echo)
 // ---------------------------------------------------------------------------
 
 /** Calculate round-trip time from thickness and velocity */
@@ -2110,6 +2380,12 @@ export function getVelocity(transducer: TransducerConfig, material: MaterialConf
 
 /**
  * Enhanced velocity calculation with temperature correction and explicit shear velocity.
+ *
+ * Priority:
+ *   1. If wave mode is shear and explicit shear velocity exists, use it
+ *   2. If wave mode is shear and no explicit value, estimate as 55% of longitudinal
+ *      (the 0.55 ratio is a reasonable approximation for most metals)
+ *   3. Apply temperature correction if both temperature and coefficient are provided
  */
 export function getEffectiveVelocity(transducer: TransducerConfig, material: MaterialConfig): number {
   let baseVelocity: number
@@ -2133,8 +2409,36 @@ export function getEffectiveVelocity(transducer: TransducerConfig, material: Mat
   return baseVelocity
 }
 
-// ---------------------------------------------------------------------------
-// A-Scan generation  (complete physics model)
+// ===========================================================================
+// SECTION 14: A-Scan Generation (Main Entry Point)
+// ===========================================================================
+//
+// generateAScan() is the primary function called by the thickness page and
+// the signal worker to produce a complete waveform. It orchestrates the
+// entire physics pipeline:
+//
+//   1. Compute effective velocity (with temperature correction if enabled)
+//   2. Calculate dead zone from transducer parameters
+//   3. Generate echo list: initial pulse + backwall + multiples + flaws
+//   4. For each echo: compute transfer loss, apply 60% FSH normalisation
+//   5. Sample the waveform at 100 points/us:
+//      a. Sum Gabor wavelet contributions from all echoes
+//      b. Add dead zone ringing (near t=0)
+//      c. Add grain scattering noise (distance-dependent)
+//      d. Add electronic noise (constant white noise)
+//      e. Apply DAC correction (if enabled)
+//      f. Apply reject level (zero signals below threshold)
+//      g. Clip to [-1, +1]
+//
+// The 60% FSH normalisation (lines ~2235-2245) is a critical design choice:
+// it ensures the first backwall echo appears at 60% full-screen height at
+// 0 dB gain, matching how real instruments are calibrated. All other echoes
+// (multiples, flaws) are scaled by the same normalisation factor so their
+// relative amplitudes remain physically correct.
+//
+// Performance note: generatePulse() returns a closure that is called per
+// sample per echo. For N echoes and M samples, this is O(N*M) evaluations.
+// The signal worker offloads this to a background thread when available.
 // ---------------------------------------------------------------------------
 
 /**
@@ -2168,16 +2472,21 @@ export function generateAScan(
   const pulserEnergyMap = { low: 0.6, medium: 1.0, high: 1.4 }
   const pulserScale = pulserEnergyMap[signal.pulserEnergy] ?? 1.0
 
-  // Material properties for impedance calculations
+  // Material properties for impedance calculations.
+  // If density is not explicitly provided, estimate it by matching the velocity
+  // against the material database (nearest-neighbor lookup).
   const matDensity = material.density ?? getMaterialDensity(material.velocity)
   const matZ = calculateAcousticImpedance(matDensity, velocity)
 
-  // Couplant impedance
+  // Couplant impedance — defaults to glycerin (Z = 2.42 MRayl) which is the
+  // most common contact testing couplant in industrial UT
   const couplantKey = signal.couplantMaterial ?? "glycerin"
   const couplantMat = MATERIAL_DATABASE[couplantKey]
   const couplantZ = couplantMat?.acousticImpedanceLongitudinal ?? 2.42
 
-  // Air impedance (for backwall reflection against air)
+  // Air impedance — extremely low (0.000413 MRayl), causing nearly 100%
+  // reflection at the backwall-air interface. This is why backwall echoes
+  // are so strong in pulse-echo testing.
   const airZ = 0.000413 // MRayl for air
 
   // Coupling quality
@@ -2186,7 +2495,10 @@ export function generateAScan(
   // Dead zone calculation
   const deadZone = calculateDeadZone(transducer, velocity)
 
-  // Grain noise parameters
+  // Grain noise parameters.
+  // The seed is randomised per call so noise varies between simulation frames,
+  // but within a single frame the seeded PRNG ensures deterministic output
+  // (important for consistent appearance during a single render cycle).
   const grainSize = material.grainSizeMm ?? 0
   const noiseRng = seededRandom(Math.floor(Math.random() * 1e8))
 
@@ -2240,11 +2552,15 @@ export function generateAScan(
     transferLossDb: bwTransfer.totalDb,
   })
 
-  // --- Backwall multiples (fill entire display range) ---
-  // Calculate how many multiples are needed to cover the full display range.
-  // Use the time-domain formula so the display is always fully populated with
-  // echoes, regardless of thickness or velocity.  The +2 ensures echoes at the
-  // very edge of the range (and slightly beyond) are included.
+  // --- Backwall multiples (2nd, 3rd, ... reflections) ---
+  // In pulse-echo, the sound bounces between the backwall and entry surface
+  // repeatedly. Each multiple undergoes additional:
+  //   - Round-trip attenuation and beam spread (cumulative distance)
+  //   - Reflection loss at both surfaces (backwall * surface reflectivity per bounce)
+  // Multiples naturally decrease in amplitude, producing the characteristic
+  // decaying echo train seen on a real A-scan.
+  //
+  // We generate enough multiples to fill the entire display range (+2 safety margin).
   const effectiveVelocity = velocity
   const tof = backwallTOF // first-backwall round-trip time (us)
   const numMultiples = Math.ceil((signal.range * 2 / effectiveVelocity * 1000) / tof) + 2
@@ -2311,6 +2627,8 @@ export function generateAScan(
   // -----------------------------------------------------------------------
   // Generate waveform samples
   // -----------------------------------------------------------------------
+  // At 100 samples/us, a typical 50 us range produces ~5000 points.
+  // Each sample evaluates all echo pulse functions + noise generators.
   const totalSamples = Math.ceil(maxTime * sampleRate)
 
   for (let i = 0; i < totalSamples; i++) {
@@ -2375,9 +2693,17 @@ export function generateAScan(
 }
 
 /**
- * Generate dead zone ringing -- the extended ringdown of the initial pulse
- * that obscures near-surface echoes. This is modelled as an exponentially
- * decaying oscillation at the transducer frequency with some harmonic content.
+ * Generate dead zone ringing — the extended ringdown of the initial pulse
+ * that obscures near-surface echoes.
+ *
+ * Modelled as an exponentially decaying oscillation at the transducer frequency
+ * with a slight frequency chirp (the `1 + 0.05 * t` term) that simulates the
+ * dispersion effect seen in real transducer ringdown. The 0.15 envelope scaling
+ * keeps the ringdown visually subordinate to the main initial pulse.
+ *
+ * This function is additive — it supplements the initial pulse echo generated
+ * by generatePulse(), filling in the extended tail that a Gabor wavelet alone
+ * cannot adequately represent.
  */
 function generateDeadZoneRinging(
   t: number,
@@ -2401,11 +2727,23 @@ function generateDeadZoneRinging(
   return maxAmplitude * envelope * carrier
 }
 
-// ---------------------------------------------------------------------------
-// Rectification (preserved exactly)
+// ===========================================================================
+// SECTION 15: Rectification
+// ===========================================================================
+//
+// Rectification transforms the bipolar RF waveform for display:
+//   rf:        No change — shows both positive and negative half-cycles.
+//              Used with single-element probes to see phase information.
+//   half-wave: Clips negative values to zero. Shows only positive half-cycles.
+//   full-wave: Takes absolute value. Shows both half-cycles as positive.
+//              Default for dual-element probes in thickness gauging because
+//              it provides the strongest signal for gate detection.
+//
+// Rectification is applied AFTER gain but BEFORE gate measurement, matching
+// the signal processing order in real instruments.
 // ---------------------------------------------------------------------------
 
-/** Apply rectification to waveform */
+/** Apply rectification to waveform. Does not mutate the input array. */
 export function applyRectification(
   waveform: WaveformPoint[],
   mode: "rf" | "half-wave" | "full-wave",
@@ -2427,8 +2765,29 @@ export function applyRectification(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Gate measurement (preserved signature, enhanced internals)
+// ===========================================================================
+// SECTION 16: Gate Measurement
+// ===========================================================================
+//
+// measureGate() is the second critical function (after generateAScan).
+// It processes the waveform within a time gate to extract measurements:
+//
+//   Input:  WaveformPoint[] + GateConfig + MaterialConfig + velocity
+//   Output: GateMeasurement { peakAmplitude, peakTime, soundPath, thickness, ... }
+//
+// Measurement modes:
+//   peak / max-peak: Find the highest amplitude within the gate.
+//                    This is the most common mode for thickness gauging.
+//   first-crossing:  Find the first point that exceeds the threshold.
+//                    Used when leading-edge timing is more important than
+//                    amplitude (e.g., corroded surfaces with weak echoes).
+//
+// Alarm logic:
+//   positive: Trigger when signal EXCEEDS threshold (flaw detection)
+//   negative: Trigger when signal is BELOW threshold (loss-of-backwall)
+//
+// The thickness page uses this function with Gate A (pulse-echo) and
+// optionally Gate B (echo-echo) to compute displayed thickness values.
 // ---------------------------------------------------------------------------
 
 /**
@@ -2653,7 +3012,10 @@ export function measureGate(
 }
 
 // ---------------------------------------------------------------------------
-// Helper: estimate density from velocity when not explicitly provided
+// Helper: estimate density from velocity when not explicitly provided.
+// Uses nearest-neighbor lookup in MATERIAL_DATABASE by longitudinal velocity.
+// Defaults to 7850 kg/m^3 (carbon steel) if no match found.
+// This is a fallback — callers should provide explicit density when available.
 // ---------------------------------------------------------------------------
 
 function getMaterialDensity(longitudinalVelocity: number): number {
@@ -2672,8 +3034,16 @@ function getMaterialDensity(longitudinalVelocity: number): number {
   return bestMatch
 }
 
-// ---------------------------------------------------------------------------
-// Preset configurations (backward compatible, original fields preserved)
+// ===========================================================================
+// SECTION 17: Preset Configurations
+// ===========================================================================
+//
+// Pre-configured transducer + material + signal combinations for common
+// inspection scenarios. These provide sensible defaults for quick setup
+// and are separate from the TRANSDUCER_PRESETS in the thickness page
+// (which model specific probe models with isDual flags).
+//
+// Each preset is a complete set of inputs for generateAScan().
 // ---------------------------------------------------------------------------
 
 export const PRESETS = {

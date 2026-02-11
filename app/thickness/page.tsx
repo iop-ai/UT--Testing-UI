@@ -1,4 +1,36 @@
+/**
+ * Thickness Gauge Page — Primary UT thickness measurement simulator.
+ *
+ * Full-featured ultrasonic thickness gauge with:
+ *   - Real-time A-scan waveform display (Canvas 2D via AScanDisplay)
+ *   - 7-key softkey menu system (GAIN, RANGE, PULSER, RCVR, BEAM, MEAS, SETUP)
+ *   - Multi-step calibration workflow (zero offset, velocity, probe delay)
+ *   - 3 measurement modes: Pulse-Echo, Auto Echo-Echo, Manual Echo-Echo
+ *   - 7 transducer presets (dual & single element) with auto-rectification
+ *   - 8 material presets with 70+ material velocity database
+ *   - 4-column expandable info panels (Material, Probe, Beam Info, Dock controls)
+ *   - Educational dialogs for Near Field (Fresnel zone) and Wavelength concepts
+ *   - K-Value beam spread customization (-3dB to -20dB edge definitions)
+ *   - Auto-gate tracking with EMA smoothing and echo-loss hold
+ *   - Keyboard-driven parameter adjustment (Arrow keys + Shift for fine)
+ *
+ * Unit system: All internal values stored in mm and m/s. Display converts via
+ * toDisplay() for imperial (inches). Default unit is imperial ("in").
+ *
+ * State architecture: Pure React hooks (useState/useMemo/useCallback/useEffect).
+ * Stale closure prevention via useRef pattern for keyboard and calibration handlers.
+ * No external state management (Redux/Zustand).
+ *
+ * @see THICKNESS-PAGE-UI-REFERENCE.md for line-by-line UI element documentation
+ * @see lib/ut-signal.ts for the physics engine (waveform generation, gate measurement)
+ * @see lib/ut-calibration.ts for calibration algorithms (two-point zero, velocity)
+ * @see components/ascan-display.tsx for the Canvas 2D oscilloscope renderer
+ */
 "use client"
+
+// ---------------------------------------------------------------------------
+// Imports — React, UI components, physics engine, calibration, beam math
+// ---------------------------------------------------------------------------
 
 import { useState, useCallback, useMemo, useEffect, useRef } from "react"
 import { Info, Radio, Layers, Radar, PanelLeft, PanelBottom, PanelTop } from "lucide-react"
@@ -17,28 +49,33 @@ import {
   type SignalConfig,
   type GateConfig,
   type WaveformPoint,
-  generateAScan,
-  applyRectification,
-  measureGate,
-  getVelocity,
-  calculateThickness,
-  calculateDeadZone,
+  generateAScan,        // Core physics: generates A-scan waveform points
+  applyRectification,   // RF / half-wave / full-wave signal processing
+  measureGate,          // Gate measurement: peak time, amplitude, threshold crossing
+  getVelocity,          // Effective velocity considering wave mode + temperature
+  calculateThickness,   // TOF-to-thickness: t = (TOF * V) / 2
+  calculateDeadZone,    // Initial pulse ringdown duration (transducer + velocity)
 } from "@/lib/ut-signal"
 import {
-  calculateNearField,
-  calculateBeamSpread,
-  calculateWavelength,
+  calculateNearField,   // N = D^2 * f / (4V) — Fresnel zone length
+  calculateBeamSpread,  // sin(theta) = K * lambda / D
+  calculateWavelength,  // lambda = V / f
 } from "@/lib/ut-materials"
 import {
-  calculateZeroOffsetTwoPoint,
-  calculateZeroOffsetSinglePoint,
-  calculateVelocitySinglePoint,
-  suggestGatePosition,
-  isEchoCaptured,
+  calculateZeroOffsetTwoPoint,   // Two-point probe delay from thin + thick measurements
+  calculateZeroOffsetSinglePoint, // Single-point zero offset from known thickness
+  calculateVelocitySinglePoint,   // Velocity from known thickness + measured TOF
+  suggestGatePosition,            // Gate placement for expected echo at given thickness
+  isEchoCaptured,                 // Echo stability check (amplitude variance over N readings)
 } from "@/lib/ut-calibration"
 
 // ---------------------------------------------------------------------------
 // Thickness Gauge measurement modes
+//
+// pe:        Pulse-Echo — measures first backwall echo (Gate A only)
+// auto-ee:   Auto Echo-Echo — auto-tracks two consecutive echoes (Gates A+B),
+//            eliminates probe delay from measurement
+// manual-ee: Manual Echo-Echo — user positions both gates manually
 // ---------------------------------------------------------------------------
 
 type MeasMode = "pe" | "auto-ee" | "manual-ee"
@@ -50,7 +87,9 @@ const MEAS_MODE_LABELS: Record<MeasMode, string> = {
 }
 
 // ---------------------------------------------------------------------------
-// Material presets (Thickness Gauge style)
+// Material presets — velocity in m/s, attenuation in dB/mm
+// These are commonly encountered materials in NDT thickness gauging.
+// Velocity is the longitudinal wave speed used for TOF-to-thickness calculation.
 // ---------------------------------------------------------------------------
 
 const MATERIAL_PRESETS = [
@@ -65,21 +104,41 @@ const MATERIAL_PRESETS = [
 ]
 
 // ---------------------------------------------------------------------------
-// Transducer presets (Thickness Gauge probe library)
+// Transducer presets — frequency in MHz, elementSize in mm
+//
+// isDual=true:  Dual element probes (separate TX/RX crystals)
+//   - No initial pulse visible on A-scan (cleanWaveform zeros dead zone)
+//   - Default rectification: full-wave
+//   - Ideal for thin-wall corrosion measurements
+//
+// isDual=false: Single element probes (combined TX/RX)
+//   - Initial pulse ("main bang") visible on A-scan
+//   - Default rectification: RF (bipolar)
+//   - Dead zone limits near-surface detection
+//
+// When switching probes, rectification auto-sets based on isDual flag.
 // ---------------------------------------------------------------------------
 
 const TRANSDUCER_PRESETS = [
-  { name: "D790-SM", isDual: true, config: { frequency: 5, elementSize: 10, bandwidth: "medium" as const } },
-  { name: "D791", isDual: true, config: { frequency: 10, elementSize: 6, bandwidth: "wide" as const } },
-  { name: "D797-SM", isDual: true, config: { frequency: 7.5, elementSize: 6, bandwidth: "wide" as const } },
-  { name: "M2017", isDual: false, config: { frequency: 2.25, elementSize: 13, bandwidth: "medium" as const } },
-  { name: "M1036", isDual: false, config: { frequency: 4, elementSize: 10, bandwidth: "medium" as const } },
-  { name: "V260-SM", isDual: false, config: { frequency: 15, elementSize: 3, bandwidth: "wide" as const } },
-  { name: "M1020", isDual: false, config: { frequency: 1, elementSize: 25, bandwidth: "narrow" as const } },
+  { name: "D790-SM", isDual: true, config: { frequency: 5, elementSize: 10, bandwidth: "medium" as const } },   // General-purpose dual
+  { name: "D791", isDual: true, config: { frequency: 10, elementSize: 6, bandwidth: "wide" as const } },         // High-resolution dual
+  { name: "D797-SM", isDual: true, config: { frequency: 7.5, elementSize: 6, bandwidth: "wide" as const } },     // Thin-wall dual
+  { name: "M2017", isDual: false, config: { frequency: 2.25, elementSize: 13, bandwidth: "medium" as const } },  // Low-freq contact
+  { name: "M1036", isDual: false, config: { frequency: 4, elementSize: 10, bandwidth: "medium" as const } },     // Mid-freq contact
+  { name: "V260-SM", isDual: false, config: { frequency: 15, elementSize: 3, bandwidth: "wide" as const } },     // Ultra-high-res
+  { name: "M1020", isDual: false, config: { frequency: 1, elementSize: 25, bandwidth: "narrow" as const } },     // Max penetration
 ]
 
 // ---------------------------------------------------------------------------
 // Softkey menu system types
+//
+// TopMenu: 7 softkeys mapped to keys 1-7. null = top-level labels shown.
+//   Selecting a menu opens its parameter list; Arrow keys adjust values.
+//   MEAS has sub-items (P-E, A-E-E, M-E-E).
+//   SETUP has sub-menus (material, calibration, units, display).
+//
+// DockPosition: Info panels bar can be docked top, left, or bottom of the
+//   main A-scan display. Persisted to sessionStorage.
 // ---------------------------------------------------------------------------
 
 type TopMenu = null | "GAIN" | "RANGE" | "PULSER" | "RCVR" | "BEAM" | "SETUP" | "MEAS"
@@ -99,7 +158,15 @@ function fmt(val: number, dec: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// K-Value constants for beam spread calculation
+// K-Value constants for beam spread: sin(theta) = K * lambda / D
+//
+// Each K defines the beam edge at a specific dB drop from on-axis maximum:
+//   0.44 = -3 dB  (half-power edge)
+//   0.51 = -6 dB  (common industry standard)
+//   0.88 = -12 dB (extended beam edge)
+//   1.22 = -20 dB (null-to-null, full beam — default)
+//
+// User selects via a slider in the Beam Info panel.
 // ---------------------------------------------------------------------------
 
 const K_VALUES = [0.44, 0.51, 0.88, 1.22] as const
@@ -107,6 +174,15 @@ const K_VALUE_LABELS = ["-3 dB", "-6 dB", "-12 dB", "-20 dB"] as const
 
 // ---------------------------------------------------------------------------
 // Calibration block definitions
+//
+// Three physical reference blocks used for instrument calibration:
+//   5-Step Wedge: 0.100"–0.500" (5 ascending steps)
+//   4-Step Block: 0.250"–1.000" (4 ascending steps)
+//   Tipsey Block: 8 steps — 4 imperial (in) + 4 metric (mm), split with divider
+//
+// Each step stores both mm and inch values. During calibration, the user
+// couples the probe on known-thickness steps to derive probe delay, velocity,
+// and zero offset corrections.
 // ---------------------------------------------------------------------------
 
 interface CalBlockStep {
@@ -161,6 +237,18 @@ const CAL_BLOCKS: CalBlock[] = [
 
 // ---------------------------------------------------------------------------
 // Calibration state types
+//
+// Calibration workflow (sequential):
+//   1. select-block → User picks 5-Step, 4-Step, or Tipsey block
+//   2. do-zero      → Two-point zero: capture thin + thick step TOFs
+//                      Computes probe delay via calculateZeroOffsetTwoPoint()
+//   3. cal-vel      → Refine velocity: capture TOF on known-thickness step
+//                      Computes velocity via calculateVelocitySinglePoint()
+//   4. cal-zero     → Final zero offset: capture TOF on known-thickness step
+//                      Computes zero offset via calculateZeroOffsetSinglePoint()
+//   5. done         → Review results → APPLY (saves) / REDO / EXIT (discards)
+//
+// CaptureTarget tracks which measurement the next CAPTURE press records.
 // ---------------------------------------------------------------------------
 
 type CalMode = "select-block" | "do-zero" | "cal-vel" | "cal-zero" | "done" | null
@@ -213,24 +301,36 @@ function initialCalState(): CalState {
 }
 
 // ---------------------------------------------------------------------------
-// Auto-gate constants
+// Auto-gate tracking constants
+//
+// In P-E and Auto-EE modes, gates automatically follow echo peaks using
+// exponential moving average (EMA) smoothing. When an echo is temporarily
+// lost (e.g., probe lift-off), gates hold their last position for up to
+// MAX_LOST_CYCLES before releasing. This prevents measurement flicker
+// during brief coupling interruptions.
 // ---------------------------------------------------------------------------
 
 const MIN_PEAK = 0.05          // 5% FSH minimum to consider a peak
 const MARGIN_FACTOR = 0.5      // half pulse-width margin each side of gate
-const MIN_GATE_WIDTH = 1.0     // μs minimum gate width
+const MIN_GATE_WIDTH = 1.0     // us minimum gate width
 const GATE_THRESHOLD = 10      // % FSH default gate threshold
-const TRACKING_ALPHA = 0.3     // EMA smoothing for gate position tracking
-const MAX_LOST_CYCLES = 10     // hold last position this many cycles when echo lost
+const TRACKING_ALPHA = 0.3     // EMA smoothing factor (0=no update, 1=instant snap)
+const MAX_LOST_CYCLES = 10     // hold last gate position this many cycles when echo lost
 
 // ---------------------------------------------------------------------------
 // Echo peak detection
+//
+// Scans the rectified waveform for local maxima above MIN_PEAK threshold,
+// starting after the dead zone. Closely-spaced peaks within 3 RF cycles
+// are merged (keeps the strongest). Returns peaks sorted by arrival time.
+//
+// Used by auto-gate tracking to locate the first and second backwall echoes.
 // ---------------------------------------------------------------------------
 
 interface EchoPeak {
-  time: number       // μs — peak location
+  time: number       // us — peak location
   amplitude: number  // 0-1 rectified amplitude
-  pulseWidth: number // μs — estimated width at half-amplitude
+  pulseWidth: number // us — estimated width at half-amplitude
 }
 
 function findEchoPeaks(
@@ -285,6 +385,16 @@ function findEchoPeaks(
 
 // ---------------------------------------------------------------------------
 // Auto-gate computation
+//
+// Given detected echo peaks and the current measurement mode, computes
+// gate positions with EMA smoothing against previous positions.
+//
+// P-E mode:      Gate A tracks first echo only
+// Auto-EE mode:  Gate A tracks first echo, Gate B tracks second echo
+// Manual-EE:     No auto computation (returns null for both gates)
+//
+// When peaks are lost, gates hold their last known position for up to
+// MAX_LOST_CYCLES (via holdOrNull), then release to null.
 // ---------------------------------------------------------------------------
 
 function computeAutoGates(
@@ -344,12 +454,23 @@ function computeAutoGates(
 }
 
 // ===========================================================================
-// COMPONENT
+// COMPONENT — ThicknessPage
+//
+// This is a single large component (~1900 lines) that manages:
+//   - 25+ state variables for instrument configuration
+//   - Signal generation pipeline (useMemo chain)
+//   - Keyboard event handling (useEffect with refs for stale closure prevention)
+//   - Softkey menu navigation and parameter adjustment
+//   - Multi-step calibration workflow with state machine
+//   - Auto-gate tracking with EMA smoothing
+//   - Responsive UI layout with dockable info panels
+//
+// State flows down to child components via props. No context providers.
 // ===========================================================================
 
 export default function ThicknessPage() {
   // =========================================================================
-  // STATE
+  // STATE — 25+ variables organized by concern
   // =========================================================================
 
   // Defer waveform generation until after hydration to avoid SSR mismatch
@@ -357,26 +478,29 @@ export default function ThicknessPage() {
   const [mounted, setMounted] = useState(false)
   useEffect(() => { setMounted(true) }, [])
 
-  const [frozen, setFrozen] = useState(false)
-  const [updateKey, setUpdateKey] = useState(0)
-  const [measMode, setMeasMode] = useState<MeasMode>("pe")
+  const [frozen, setFrozen] = useState(false)       // Freeze display (F key toggle)
+  const [updateKey, setUpdateKey] = useState(0)      // Incremented by PRF timer to trigger re-render
+  const [measMode, setMeasMode] = useState<MeasMode>("pe") // Active measurement mode
 
+  // Transducer config — drives physics calculations (near field, beam spread, dead zone)
   const [transducer, setTransducer] = useState<TransducerConfig>({
     frequency: 5,
-    elementSize: 10,
+    elementSize: 10,        // mm (internal), converted for display
     waveMode: "longitudinal",
     damping: 0.5,
     bandwidth: "medium",
   })
-  const [probePresetIdx, setProbePresetIdx] = useState(0)
+  const [probePresetIdx, setProbePresetIdx] = useState(0) // Index into TRANSDUCER_PRESETS
 
+  // Material config — velocity (m/s) and thickness (mm) drive echo positions
   const [material, setMaterial] = useState<MaterialConfig>({
-    velocity: 5900,
-    thickness: 25,
-    attenuation: 0.03,
+    velocity: 5900,         // m/s — Carbon Steel default
+    thickness: 25,          // mm — simulated test piece thickness
+    attenuation: 0.03,      // dB/mm
   })
-  const [materialPresetIdx, setMaterialPresetIdx] = useState(0)
+  const [materialPresetIdx, setMaterialPresetIdx] = useState(0) // Index into MATERIAL_PRESETS
 
+  // Signal/instrument config — gain, range, pulser, receiver, display settings
   const [signal, setSignal] = useState<SignalConfig>({
     gain: 40,
     range: 100,
@@ -394,6 +518,9 @@ export default function ThicknessPage() {
     filterHigh: 10,
   })
 
+  // Gate configs — start/width in microseconds, threshold in % FSH
+  // Gate A: primary measurement gate (always used)
+  // Gate B: second echo gate (only active in echo-echo modes)
   const [gateA, setGateA] = useState<GateConfig>({
     enabled: true, start: 2, width: 80, threshold: 20, mode: "peak",
   })
@@ -401,21 +528,22 @@ export default function ThicknessPage() {
     enabled: false, start: 30, width: 40, threshold: 20, mode: "peak",
   })
 
-  const [units, setUnits] = useState<"mm" | "in">("in")
-  const [zeroOffset, setZeroOffset] = useState(0)
+  const [units, setUnits] = useState<"mm" | "in">("in") // Default imperial per spec
+  const [zeroOffset, setZeroOffset] = useState(0)        // Probe delay correction (mm)
 
-  // Menu state
+  // Softkey menu state — tracks which menu/submenu is open and which param is selected
   const [activeMenu, setActiveMenu] = useState<TopMenu>(null)
   const [setupSub, setSetupSub] = useState<SetupSub>(null)
   const [paramIdx, setParamIdx] = useState(0)
 
-  // Calibration state
+  // Calibration state — active when user enters cal workflow from SETUP > Cal
+  // preCalRef saves instrument state before cal, restored on exit/apply
   const [calActive, setCalActive] = useState(false)
   const [calState, setCalState] = useState<CalState>(initialCalState())
   const [calStepHighlight, setCalStepHighlight] = useState<number | null>(null)
   const preCalRef = useRef<{ thickness: number; gateA: GateConfig; gain: number; noiseFloor: number } | null>(null)
 
-  // Collapsible info panels state
+  // Collapsible info panels — each panel expands/collapses independently
   const [probeExpanded, setProbeExpanded] = useState(false)
   const [materialExpanded, setMaterialExpanded] = useState(false)
   const [beamExpanded, setBeamExpanded] = useState(false)
@@ -443,29 +571,44 @@ export default function ThicknessPage() {
     try { sessionStorage.setItem("infoPanelsDock", pos) } catch { /* ignore */ }
   }, [])
 
-  // Auto-gate tracking refs
+  // Auto-gate tracking refs — persist between renders for EMA smoothing continuity
   const lastGateARef = useRef<{ start: number; width: number } | null>(null)
   const lastGateBRef = useRef<{ start: number; width: number } | null>(null)
-  const echoLostCounterRef = useRef(0)
+  const echoLostCounterRef = useRef(0) // Counts consecutive renders with no detected echo
 
-  // Use refs to avoid stale closures in keyboard handler
+  // STALE CLOSURE PREVENTION — Critical pattern for keyboard handlers.
+  //
+  // The keydown listener is registered once (empty deps or [doAdjust]) and never
+  // re-registered. Without refs, it would capture stale values from the initial
+  // render. stateRef.current is reassigned every render so the keyboard handler
+  // always reads the latest state through the ref.
   const stateRef = useRef({ signal, transducer, material, activeMenu, setupSub, paramIdx, frozen, units, measMode, zeroOffset, materialPresetIdx, probePresetIdx, gateA, gateB, calActive, calState, calStepHighlight })
   stateRef.current = { signal, transducer, material, activeMenu, setupSub, paramIdx, frozen, units, measMode, zeroOffset, materialPresetIdx, probePresetIdx, gateA, gateB, calActive, calState, calStepHighlight }
 
   // =========================================================================
-  // DERIVED
+  // DERIVED VALUES — useMemo chain for signal generation pipeline
+  //
+  // Pipeline: generateAScan → cleanWaveform (dual-element IP removal) →
+  //           applyRectification → measureGate (A & B) → thickness calc
+  //
+  // Each stage memoizes on its specific dependencies. updateKey is bumped
+  // by the PRF timer to trigger periodic waveform regeneration (with new noise).
   // =========================================================================
 
   const effectiveVelocity = useMemo(() => getVelocity(transducer, material), [transducer, material])
   const isDualElement = TRANSDUCER_PRESETS[probePresetIdx]?.isDual ?? false
 
+  // Stage 1: Raw A-scan generation (physics engine). Empty array = no DAC curve.
+  // Deferred until mounted to avoid SSR hydration mismatch (noise is random).
   const rawWaveform = useMemo(
     () => mounted ? generateAScan(transducer, material, signal, []) : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [transducer, material, signal, updateKey, mounted],
   )
 
-  // Suppress initial pulse for dual element probes (separate TX/RX crystals = no main bang)
+  // Stage 2: Suppress initial pulse for dual element probes.
+  // Dual probes have separate TX/RX crystals, so there's no "main bang" —
+  // zero out amplitudes within 1.5x the dead zone duration.
   const cleanWaveform = useMemo(() => {
     if (!isDualElement) return rawWaveform
     const dz = calculateDeadZone(transducer, effectiveVelocity)
@@ -473,11 +616,14 @@ export default function ThicknessPage() {
     return rawWaveform.map(p => p.time < blankEnd ? { ...p, amplitude: 0 } : p)
   }, [rawWaveform, isDualElement, transducer, effectiveVelocity])
 
+  // Stage 3: Apply rectification (RF=bipolar, half-wave=positive, full-wave=absolute)
   const waveform = useMemo(
     () => applyRectification(cleanWaveform, signal.rectification),
     [cleanWaveform, signal.rectification],
   )
 
+  // Stage 4: Gate measurements — finds peak time, amplitude, and threshold crossings
+  // within each gate's time window. Returns { triggered, peakTime, peakAmplitude, ... }
   const gateAMeas = useMemo(
     () => measureGate(waveform, gateA, material, effectiveVelocity),
     [waveform, gateA, material, effectiveVelocity],
@@ -488,6 +634,7 @@ export default function ThicknessPage() {
     [waveform, gateB, material, effectiveVelocity],
   )
 
+  // Stage 5: Thickness calculation — TOF-to-thickness with zero offset correction
   const thkMeas = useMemo(() => {
     // P-E mode: prefer gate-based measurement if gate has locked
     if (measMode === "pe" && gateAMeas.triggered) {
@@ -510,6 +657,9 @@ export default function ThicknessPage() {
     return { thickness: Math.max(0, measured), amplitude: ampPct, stable: hasEcho, stability }
   }, [measMode, waveform, gateAMeas, effectiveVelocity, zeroOffset])
 
+  // Echo-echo thickness: delta-TOF between Gate A and Gate B peaks.
+  // This eliminates probe delay because both echoes travel through the same delay path.
+  // Formula: thickness = (dt * V) / 2, where dt = |tofB - tofA|
   const eeThk = useMemo(() => {
     if ((measMode !== "auto-ee" && measMode !== "manual-ee") || !gateAMeas.triggered || !gateBMeas.triggered)
       return { value: 0, valid: false }
@@ -530,24 +680,30 @@ export default function ThicknessPage() {
     return maxAmp * 100
   }, [gateAMeas, waveform])
 
+  // Unit conversion helpers — all internal values in mm/m·s^-1
+  // toDisplay() converts mm to inches (÷25.4) when imperial mode is active.
+  // Decimal places: imperial uses more (4 for thickness, 2 for range) because
+  // inch values are smaller numbers that need more precision.
   const displayThk = (measMode === "auto-ee" || measMode === "manual-ee") && eeThk.valid ? eeThk.value : thkMeas.thickness
   const toDisplay = useCallback((v: number) => (units === "in" ? v / 25.4 : v), [units])
   const unitLabel = units === "in" ? "in" : "mm"
-  const decimals = units === "in" ? 4 : 2
-  const rangeDec = units === "in" ? 2 : 0
-  // Velocity: m/s in metric, in/µs in imperial (1 m/s = 1/25400 in/µs)
+  const decimals = units === "in" ? 4 : 2   // Thickness decimal places
+  const rangeDec = units === "in" ? 2 : 0    // Range decimal places
+  // Velocity: m/s in metric, in/us in imperial (1 m/s = 1/25400 in/us)
   const velDisplay = units === "in" ? material.velocity / 25400 : material.velocity
   const velUnit = units === "in" ? "in/\u00B5s" : "m/s"
   const velDec = units === "in" ? 4 : 0
 
+  // Beam characteristics — derived from transducer geometry + material velocity
+  // beamSpread uses the user-selected K-Value (0.44–1.22) for edge definition
   const beamInfo = useMemo(() => {
     const wavelength = calculateWavelength(transducer.frequency, material.velocity)
     const beamSpreadRadians = Math.asin(beamSpreadKValue * wavelength / transducer.elementSize)
     const beamSpreadDegrees = (beamSpreadRadians * 180) / Math.PI
     return {
       nearField: calculateNearField(transducer.elementSize, transducer.frequency, material.velocity),
-      beamSpread: beamSpreadDegrees,
-      wavelength: wavelength,
+      beamSpread: beamSpreadDegrees,   // Half-angle in degrees
+      wavelength: wavelength,          // mm
     }
   }, [transducer.elementSize, transducer.frequency, material.velocity, beamSpreadKValue])
 
@@ -604,7 +760,8 @@ export default function ThicknessPage() {
     return calStepHighlight
   }
 
-  /** Enter calibration mode */
+  /** Enter calibration mode — saves current instrument state, lowers noise floor,
+   *  auto-adjusts gain to target 80% FSH on first backwall, opens cal state machine */
   function enterCalibration() {
     const s = stateRef.current
     preCalRef.current = {
@@ -821,7 +978,9 @@ export default function ThicknessPage() {
     }
   }
 
-  // Keep refs for keyboard handler and doAdjust (avoids stale closure)
+  // Calibration function refs — same stale closure prevention pattern as stateRef.
+  // These functions close over calState which changes frequently during calibration,
+  // so we keep current references accessible to the keyboard handler.
   const enterCalibrationRef = useRef(enterCalibration)
   enterCalibrationRef.current = enterCalibration
   const handleCalSoftkeyRef = useRef(handleCalSoftkey)
@@ -886,7 +1045,9 @@ export default function ThicknessPage() {
   // EFFECTS
   // =========================================================================
 
-  // PRF-based update timer
+  // PRF-based update timer — triggers waveform regeneration at scaled PRF rate.
+  // The *50 factor slows the visual update rate (e.g., 1000 Hz PRF → ~20ms interval)
+  // to avoid excessive re-renders while still simulating pulse repetition.
   useEffect(() => {
     if (frozen) return
     const interval = setInterval(() => setUpdateKey((k) => k + 1), (1000 / signal.prf) * 50)
@@ -957,7 +1118,10 @@ export default function ThicknessPage() {
   }, [calActive, calState.mode, calState.captureTarget,
       calState.zeroThinThk, calState.zeroThickThk, calState.velThk, calState.calZeroThk])
 
-  // Auto-gate tracking effect
+  // Auto-gate tracking effect — runs after every waveform update.
+  // Detects echo peaks in the rectified waveform, then positions gates using
+  // EMA smoothing against previous positions. Skipped when frozen, in manual-EE
+  // mode (user controls gates), or during calibration (cal has its own gate logic).
   useEffect(() => {
     if (frozen || measMode === "manual-ee" || calActive) return
 
@@ -1024,7 +1188,17 @@ export default function ThicknessPage() {
   }, [probePresetIdx])
 
   // =========================================================================
-  // PARAMETER ADJUSTMENT (uses refs for fresh state)
+  // PARAMETER ADJUSTMENT — Arrow Left/Right handler
+  //
+  // Reads the active menu/submenu/paramIdx from stateRef (not closure) to
+  // determine which parameter to adjust. dir=+1 (Right) or -1 (Left).
+  // fine=true (Shift held) uses smaller step sizes for precise adjustment.
+  //
+  // Each menu section has its own parameter list. The paramIdx (set by Up/Down
+  // arrows) selects which parameter in that list is active for adjustment.
+  //
+  // useCallback([]) means this function is created once and never recreated,
+  // which is why it must read from stateRef instead of closing over state.
   // =========================================================================
 
   const doAdjust = useCallback((dir: number, fine: boolean) => {
@@ -1163,7 +1337,21 @@ export default function ThicknessPage() {
   }, [])
 
   // =========================================================================
-  // KEYBOARD (uses refs - no stale closures)
+  // KEYBOARD HANDLER — global keydown listener
+  //
+  // Registered once with [doAdjust] dependency. Reads all state through
+  // stateRef.current and function refs to avoid stale closures.
+  //
+  // Key bindings:
+  //   1-7:           Softkey press (menu selection)
+  //   Arrow Up/Down: Select parameter within active menu
+  //   Arrow L/R:     Adjust selected parameter (Shift=fine step)
+  //   G/g:           Quick gain up/down (2 dB steps)
+  //   F:             Freeze/unfreeze display
+  //   Escape:        Close menu/submenu or exit calibration
+  //
+  // In calibration mode, all keys are intercepted — Arrow Up/Down cycles
+  // cal block steps, Arrow L/R fine-tunes editable thickness values.
   // =========================================================================
 
   useEffect(() => {
@@ -1253,7 +1441,19 @@ export default function ThicknessPage() {
   }, [doAdjust])
 
   // =========================================================================
-  // MENU NAVIGATION
+  // MENU NAVIGATION — softkey press routing
+  //
+  // Two versions exist: handleSoftkey (uses closure state, called by onClick)
+  // and handleSoftkeyByRef (uses stateRef, called by keyboard handler).
+  // Both implement the same logic — the ref version exists solely to avoid
+  // stale closures in the keyboard effect.
+  //
+  // Menu behavior:
+  //   No menu open → softkey 1-7 opens that top-level menu
+  //   Menu open    → softkey selects sub-item or switches to different menu
+  //   Same key     → toggles menu closed
+  //   MEAS menu    → P-E and A-E-E close menu; M-E-E keeps it open for gate params
+  //   SETUP menu   → opens sub-menu (Material, Cal, Units, Display)
   // =========================================================================
 
   function handleMeasSelect(idx: number, closeMenu: boolean) {
@@ -1356,7 +1556,14 @@ export default function ThicknessPage() {
   }
 
   // =========================================================================
-  // PARAMETER DISPLAY
+  // PARAMETER DISPLAY — generates the parameter list for the active menu
+  //
+  // Returns an array of { label, value, unit } objects rendered in the
+  // parameter panel below the A-scan. The paramIdx (set by Up/Down arrows)
+  // highlights one row and makes it the target for Left/Right adjustment.
+  //
+  // All values are pre-formatted with correct units (toDisplay for mm→in,
+  // velDisplay for m/s→in/us, etc.). Unit-aware decimal places are applied.
   // =========================================================================
 
   interface Param { label: string; value: string; unit?: string }
@@ -1464,13 +1671,27 @@ export default function ThicknessPage() {
   const activeStepIdx = getActiveStepIdx()
 
   // =========================================================================
-  // RENDER
+  // RENDER — 8 vertical sections (top to bottom):
+  //
+  //   1. Status Bar:       Title + CAL/FRZ indicators
+  //   2. Info Panels Bar:  4-column expandable panels (Material, Probe, Beam, Dock)
+  //                        Dockable: top, left, or bottom of main display
+  //   3. Thickness Readout: Large numeric display + stability + amplitude
+  //   4. A-Scan Display:   Canvas 2D oscilloscope (flex-grows to fill space)
+  //   5. Calibration Panel: Replaces parameter panel during cal workflow
+  //   6. Parameter Panel:  Menu-driven parameter list (when menu open)
+  //   7. Softkey Bar:      7 programmable buttons (keys 1-7)
+  //   8. Quick Params Bar: Summary stats when no menu is open
+  //   9. Key Hints Bar:    Keyboard shortcut reference
+  //
+  // All colors use CSS variables via var(--inst-*) for theme support.
+  // Never hardcode hex values — always use Tailwind [var(--inst-xxx)] syntax.
   // =========================================================================
 
   return (
     <div className="flex flex-col h-full bg-[var(--inst-bg)] text-[var(--inst-text)] font-mono select-none overflow-hidden">
 
-      {/* ===== STATUS BAR (simplified) ===== */}
+      {/* ===== STATUS BAR — instrument title + CAL/FRZ status indicators ===== */}
       <div className="flex-shrink-0 flex items-center justify-between px-3 py-1.5 bg-[var(--inst-bg-alt)] border-b border-[var(--inst-border)] text-[11px]">
         <div className="flex items-center gap-2">
           <span className="font-bold text-[var(--inst-accent)] text-base tracking-wider">Ultrasonic Thickness Testing (UTT) Simulator</span>
@@ -1481,7 +1702,9 @@ export default function ThicknessPage() {
         </div>
       </div>
 
-      {/* ===== INFO PANELS (dockable: top / left / bottom) ===== */}
+      {/* ===== INFO PANELS (dockable: top / left / bottom) =====
+           InfoPanelsBar renders 3 times in JSX but only one is visible based on
+           dockPosition state. Contains Material, Probe, Beam Info panels + dock controls. */}
       {dockPosition === "top" && (
         <InfoPanelsBar
           dock={dockPosition}
@@ -1558,7 +1781,10 @@ export default function ThicknessPage() {
         {/* ===== MAIN CONTENT ===== */}
         <div className="flex-1 min-h-0 flex flex-col">
 
-      {/* ===== THICKNESS READOUT ===== */}
+      {/* ===== THICKNESS READOUT — large numeric display =====
+           Color-coded by stability: green=STABLE (>30% amp), amber=UNSTABLE (15-30%),
+           red=LOS (loss of signal, <15%). Shows "---" when no echo detected.
+           In echo-echo modes, displays delta-TOF thickness and mode badge. */}
       <div className="flex-shrink-0 flex items-baseline justify-between px-4 py-2 bg-[var(--inst-bg-panel)] border-b border-[var(--inst-border)]">
         <div className="flex items-baseline gap-2">
           <span className={`text-4xl font-bold tabular-nums tracking-tight ${thkMeas.stability === "STABLE" ? "text-[var(--inst-readout-stable)]" : thkMeas.stability === "UNSTABLE" ? "text-[var(--inst-readout-unstable)]" : "text-[var(--inst-readout-los)]"}`}>
@@ -1585,7 +1811,10 @@ export default function ThicknessPage() {
         </div>
       </div>
 
-      {/* ===== A-SCAN (PRIMARY DISPLAY) ===== */}
+      {/* ===== A-SCAN (PRIMARY DISPLAY) — Canvas 2D oscilloscope =====
+           flex-1 min-h-0 allows this to grow/shrink to fill available space.
+           showInitialPulse is false for dual-element probes (no main bang).
+           Gate B only passed when in echo-echo modes. */}
       <div className="flex-1 min-h-0">
         <AScanDisplay
           waveform={waveform}
@@ -1609,7 +1838,11 @@ export default function ThicknessPage() {
         </div>{/* end MAIN CONTENT */}
       </div>{/* end MIDDLE SECTION */}
 
-      {/* ===== CALIBRATION PANEL (replaces parameter panel when calActive) ===== */}
+      {/* ===== CALIBRATION PANEL (replaces parameter panel when calActive) =====
+           Contains: gain control, block name, SVG block visualization, editable
+           thickness input, instruction text, echo stability status, and captured
+           values (TOF, probe delay, velocity, zero offset). Each cal mode shows
+           different content — controlled by calState.mode state machine. */}
       {calActive && calState.mode && (
         <div className="flex-shrink-0 bg-[var(--inst-bg-panel)] border-t-2 border-[var(--inst-accent-border)]" style={{ maxHeight: 320 }}>
           {/* Header */}
@@ -1756,7 +1989,9 @@ export default function ThicknessPage() {
         </div>
       )}
 
-      {/* ===== PARAMETER PANEL (visible, readable when menu open) ===== */}
+      {/* ===== PARAMETER PANEL — shows adjustable parameters for active menu =====
+           Selected row (paramIdx) highlighted with accent border. Up/Down arrows
+           change selection, Left/Right arrows adjust value. Shift=fine step. */}
       {showParams && (
         <div className="flex-shrink-0 bg-[var(--inst-bg-panel)] border-t-2 border-[var(--inst-accent-border)]" style={{ maxHeight: 220 }}>
           {/* Breadcrumb header */}
@@ -1797,7 +2032,10 @@ export default function ThicknessPage() {
         </div>
       )}
 
-      {/* ===== SOFTKEY BAR ===== */}
+      {/* ===== SOFTKEY BAR — 7 programmable buttons (keys 1-7) =====
+           Labels change based on context: top-level menus, MEAS sub-items,
+           SETUP sub-menus, or calibration-specific actions.
+           Active softkey gets accent highlight. Empty labels render as non-interactive. */}
       <div className="flex-shrink-0 flex border-t border-[var(--inst-border)] bg-[var(--inst-bg-alt)]">
         {softkeyLabels.map((label, i) => (
           <button
@@ -1817,7 +2055,9 @@ export default function ThicknessPage() {
         ))}
       </div>
 
-      {/* ===== QUICK STATUS BAR (when no menu open and not calibrating) ===== */}
+      {/* ===== QUICK STATUS BAR — 5-column summary of key instrument params =====
+           Shown only when no softkey menu is open and not in calibration.
+           Displays: Gain (dB), Range, Velocity, PRF (Hz), Measurement Mode */}
       {!menuOpen && !calActive && (
         <div className="flex-shrink-0 bg-[var(--inst-bg-panel)] border-t border-[var(--inst-border)] px-4 py-2">
           <div className="grid grid-cols-5 gap-3 text-center">
@@ -1866,7 +2106,9 @@ export default function ThicknessPage() {
         />
       )}
 
-      {/* ===== KEY HINTS ===== */}
+      {/* ===== KEY HINTS BAR — keyboard shortcut reference at bottom of screen =====
+           Shows context-appropriate hints (different for cal mode vs normal mode).
+           Also displays current wave mode indicator (L-wave or S-wave). */}
       <div className="flex-shrink-0 flex items-center justify-between px-4 py-1 bg-[var(--inst-bg-hint)] border-t border-[var(--inst-border-subtle)] text-[10px] text-[var(--inst-hint-text)]">
         {calActive ? (
           <span>1-7 Softkeys | {"\u2191\u2193"} Step | {"\u2190\u2192"} Thickness | Shift=Fine | G/g Gain | ESC Exit | F Freeze</span>
@@ -1880,9 +2122,10 @@ export default function ThicknessPage() {
 }
 
 // ---------------------------------------------------------------------------
-// Sub-components
+// Sub-components — small presentational components used within the page
 // ---------------------------------------------------------------------------
 
+/** Quick parameter display cell for the status bar (label on top, value below) */
 function QuickParam({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
     <div className="flex flex-col items-center">
@@ -1908,7 +2151,10 @@ function CalValue({ label, value, unit, dec }: { label: string; value: number | 
   )
 }
 
-/** SVG calibration block visualization */
+/** SVG calibration block visualization — renders a proportional cross-section
+ *  of the selected calibration block with step heights scaled to actual thickness.
+ *  Active step gets accent highlight and a pulsing indicator dot.
+ *  Tipsey block renders with a divider between imperial and metric halves. */
 function CalBlockSVG({ block, activeStep, units }: { block: CalBlock; activeStep: number | null; units: "mm" | "in" }) {
   const maxThk = Math.max(...block.steps.map((s) => s.thicknessMm))
   const isTipsey = block.id === "tipsey"
@@ -1983,7 +2229,9 @@ function CalBlockSVG({ block, activeStep, units }: { block: CalBlock; activeStep
 }
 
 // ---------------------------------------------------------------------------
-// Dock control buttons
+// Dock control buttons — allow user to reposition the info panels bar
+// Shows only the two positions that differ from current (e.g., if docked top,
+// shows left and bottom options).
 // ---------------------------------------------------------------------------
 
 interface DockButtonsProps {
@@ -2016,7 +2264,17 @@ function DockButtons({ current, onChange }: DockButtonsProps) {
 }
 
 // ---------------------------------------------------------------------------
-// Info Panels Bar (dockable sub-component)
+// Info Panels Bar — dockable container for Material, Probe, and Beam Info panels
+//
+// Rendered at top (horizontal row), left (vertical sidebar), or bottom of the
+// main A-scan display. CSS classes (info-panels-dock-*) in globals.css handle
+// layout differences. Each panel expands/collapses independently.
+//
+// Contains two educational dialogs:
+//   - Wavelength dialog: lambda = V/f, flaw sizing regions, frequency trade-offs
+//   - Near Field dialog: N = D^2*f/(4V), Fresnel zone effects, practical guidelines
+//
+// K-Value slider in Beam Info panel lets user customize beam spread edge definition.
 // ---------------------------------------------------------------------------
 
 interface InfoPanelsBarProps {
@@ -2083,7 +2341,8 @@ function InfoPanelsBar(props: InfoPanelsBarProps) {
         </div>
       )}
 
-      {/* Material Panel */}
+      {/* Material Panel — name, thickness, curvature (fixed FLAT), coating toggle
+           Coating toggle (COAT/NONE) is visual-only — no calculation effect yet. */}
       <div className="info-panel-column">
         <button
           onClick={() => setMaterialExpanded(!materialExpanded)}
@@ -2124,7 +2383,8 @@ function InfoPanelsBar(props: InfoPanelsBarProps) {
         )}
       </div>
 
-      {/* Probe Panel */}
+      {/* Probe Panel — name (with prev/next cycling), frequency, type (DUAL/SE badge),
+           wave mode, element size, bandwidth. Cycling probes triggers auto-rectification. */}
       <div className="info-panel-column">
         <button
           onClick={() => setProbeExpanded(!probeExpanded)}
@@ -2176,7 +2436,8 @@ function InfoPanelsBar(props: InfoPanelsBarProps) {
         )}
       </div>
 
-      {/* Beam Info Panel */}
+      {/* Beam Info Panel — velocity, wavelength (with Info dialog), near field (with Info dialog),
+           beam spread half-angle with K-Value slider. All values are units-aware. */}
       <div className="info-panel-column">
         <button
           onClick={() => setBeamExpanded(!beamExpanded)}
@@ -2387,7 +2648,8 @@ function InfoPanelsBar(props: InfoPanelsBarProps) {
         )}
       </div>
 
-      {/* Dock controls column (top/bottom only) / placeholder */}
+      {/* Dock controls column (top/bottom dock only) — shows reposition buttons.
+           In left-dock mode, these appear in the sidebar header instead. */}
       {!isLeft && (
         <div className="info-panel-column">
           <div className="info-tab-header" style={{ cursor: "default" }}>

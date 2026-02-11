@@ -1,6 +1,71 @@
+/* =============================================================================
+ * globals.css — Master Stylesheet for UT-5000 Pro NDT Training Platform
+ * =============================================================================
+ *
+ * This is the single global stylesheet for the entire Next.js application.
+ * It serves three roles:
+ *
+ *   1. Tailwind CSS 4 configuration — uses inline @theme (no tailwind.config
+ *      file) to register ~166 CSS custom properties as Tailwind design tokens.
+ *
+ *   2. Light / dark theme system — :root defines light-mode values; the .dark
+ *      class overrides them for dark mode. next-themes applies .dark to <html>
+ *      via attribute="class", so every var() cascades automatically.
+ *
+ *   3. Instrument UI component classes — reusable utility classes for physical
+ *      instrument chrome (bezels, insets, LEDs, CRT effects, softkeys) that
+ *      cannot be expressed as one-off Tailwind utilities.
+ *
+ * Design philosophy:
+ *   - NO hardcoded hex values in component files. Every color is a CSS
+ *     variable, referenced in Tailwind via [var(--inst-xxx)] or through the
+ *     @theme bridge (--color-ut-*).
+ *   - Dark mode is the default user experience (simulates dim-lit NDT lab).
+ *   - Light mode is provided for outdoor / bright-environment inspectors.
+ *   - Color palette: teal/cyan primary, amber/gold accent, red for alarms.
+ *     These mirror real UT instrument display conventions.
+ *
+ * File map:
+ *   Lines   1-4    Tailwind imports + dark variant
+ *   Lines  13-181  :root (light mode) — all CSS custom properties
+ *   Lines 183-288  .dark overrides — dark mode values
+ *   Lines 290-347  @theme inline — bridges CSS vars into Tailwind token system
+ *   Lines 349-370  @layer base — global resets (border, body, overflow)
+ *   Lines 372-408  Typography — instrument reading classes
+ *   Lines 410-442  Custom scrollbars (Webkit + Firefox)
+ *   Lines 444-511  LED indicators + blink keyframes
+ *   Lines 513-660  Instrument chrome (bezel, inset, display, buttons, softkeys)
+ *   Lines 662-703  CRT scanline + phosphor glow effects
+ *   Lines 705-745  Navigation tab styles
+ *   Lines 747-775  Status bar
+ *   Lines 777-841  Mode cards (landing page)
+ *   Lines 843-1001 Info panels (neumorphic expandable panels, dock positions)
+ *   Lines 1003-1033 Battery indicator (CSS-only icon)
+ *   Lines 1035-1055 Focus styles (accessibility)
+ *   Lines 1057-1071 Responsive breakpoints
+ *   Lines 1073-1116 Print styles
+ *   Lines 1118-1141 Fade-in page transition animation
+ *   Lines 1143-1155 Reduced motion preference
+ * ============================================================================= */
+
+/* =============================================================================
+ * Tailwind CSS 4 Imports
+ * =============================================================================
+ * Tailwind 4 uses @import instead of @tailwind directives. The "tailwindcss"
+ * import pulls in base, components, and utilities layers. "tw-animate-css"
+ * adds animation utilities used by shadcn/ui components (fade, slide, etc.).
+ * ============================================================================= */
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* =============================================================================
+ * Dark Mode Variant
+ * =============================================================================
+ * Tailwind 4 custom variant: tells Tailwind that "dark:" classes apply when an
+ * ancestor has the .dark class. This matches next-themes config which sets
+ * attribute="class" on <html>. Without this line, dark: prefixes would not
+ * work because Tailwind 4 defaults to prefers-color-scheme media queries.
+ * ============================================================================= */
 @custom-variant dark (&:is(.dark *));
 
 /* =============================================================================
@@ -10,8 +75,33 @@
    Teal/cyan primary, amber/gold accent, red alarms, dark instrument backgrounds.
    ============================================================================= */
 
+/* =============================================================================
+ * :root — Light Mode Custom Properties
+ * =============================================================================
+ * All 166 CSS custom properties originate here. The :root block defines the
+ * light-mode palette. The .dark block below overrides a subset of these for
+ * dark mode. Properties are organized into functional groups:
+ *
+ *   - UI foundation (background, foreground, card, popover)
+ *   - Semantic colors (primary, secondary, muted, accent, destructive, success)
+ *   - Borders & inputs
+ *   - Chart palette (5 colors for Recharts)
+ *   - Sidebar tokens (for potential side navigation)
+ *   - UT display tokens (A-scan canvas: background, grid, waveform, gates)
+ *   - LED state colors (on, off, red, amber, blue + glow variants)
+ *   - Instrument surface/bezel (physical instrument simulation)
+ *   - Instrument chrome tokens (page-level UI: backgrounds, text, accents)
+ *   - Info panel neumorphic tokens (expandable panel shadows/highlights)
+ *   - Legacy bezel aliases (backward compat with older component references)
+ *   - Status colors (online, warning, error, idle)
+ *   - Panel depth shadows (multi-layer box-shadow presets)
+ *   - Typography scale (responsive clamp() sizes for instrument readouts)
+ * ============================================================================= */
 :root {
-  /* ── Light mode palette ─────────────────────────────────────────────────── */
+  /* ── UI Foundation ──────────────────────────────────────────────────────────
+   * Base surfaces and text. Light mode uses cool grays (#f4f6f8 bg) to
+   * simulate a modern instrument housing under bright lighting.
+   * ──────────────────────────────────────────────────────────────────────── */
   --background:        #f4f6f8;
   --foreground:        #1a1e2e;
   --card:              #ffffff;
@@ -19,54 +109,67 @@
   --popover:           #ffffff;
   --popover-foreground:#1a1e2e;
 
-  /* Primary: Teal / Cyan for active elements */
+  /* ── Primary: Teal / Cyan ───────────────────────────────────────────────────
+   * Teal is the dominant color on real UT instruments (Olympus, GE, etc.).
+   * Used for active waveforms, selected states, and interactive elements.
+   * The -dim variant provides a softer version for subtle highlights.
+   * ──────────────────────────────────────────────────────────────────────── */
   --primary:           #0891b2;
   --primary-hover:     #0e7490;
   --primary-dim:       #a5d8e6;
   --primary-foreground:#ffffff;
 
-  /* Secondary: Neutral surfaces */
+  /* ── Secondary: Neutral surfaces ────────────────────────────────────────── */
   --secondary:         #e8ecf0;
   --secondary-foreground:#3a4060;
 
-  /* Muted: Subdued text and inactive elements */
+  /* ── Muted: Subdued text and inactive elements ──────────────────────────── */
   --muted:             #e2e6ea;
   --muted-foreground:  #64748b;
 
-  /* Accent: Amber / Gold for warnings, gates, highlights */
+  /* ── Accent: Amber / Gold ───────────────────────────────────────────────────
+   * Amber is the standard color for Gate A on UT instruments and for
+   * warnings/caution states. Used for highlights and attention-drawing UI.
+   * ──────────────────────────────────────────────────────────────────────── */
   --accent:            #d97706;
   --accent-hover:      #b45309;
   --accent-dim:        #fde68a;
   --accent-foreground: #ffffff;
 
-  /* Destructive: Red for alarms and critical states */
+  /* ── Destructive: Red for alarms and critical states ────────────────────── */
   --destructive:            #dc2626;
   --destructive-hover:      #b91c1c;
   --destructive-dim:        #fecaca;
   --destructive-foreground: #ffffff;
 
-  /* Success: Green for stable / good readings */
+  /* ── Success: Green for stable / good readings ──────────────────────────── */
   --success:           #0d9488;
   --success-dim:       #99f6e4;
   --success-foreground:#ffffff;
 
-  /* Borders & Inputs */
+  /* ── Borders & Inputs ───────────────────────────────────────────────────── */
   --border:            #d1d5db;
   --border-bright:     #9ca3af;
   --input:             #f1f5f9;
   --ring:              #0891b2;
 
-  /* Charts */
+  /* ── Chart Palette ──────────────────────────────────────────────────────────
+   * 5-color palette for Recharts. Matches the instrument color language:
+   * chart-1=teal (primary), chart-2=amber (accent), chart-3=green, etc.
+   * ──────────────────────────────────────────────────────────────────────── */
   --chart-1:           #00B4D8;
   --chart-2:           #FFB703;
   --chart-3:           #2EC4B2;
   --chart-4:           #E63946;
   --chart-5:           #9b5de5;
 
-  /* Radius */
+  /* ── Design Token: Border Radius ────────────────────────────────────────── */
   --radius: 0.375rem;
 
-  /* Sidebar */
+  /* ── Sidebar Tokens ─────────────────────────────────────────────────────────
+   * Sidebar uses dark-on-dark treatment even in light mode to visually
+   * separate navigation from the instrument workspace.
+   * ──────────────────────────────────────────────────────────────────────── */
   --sidebar:                    #0d1019;
   --sidebar-foreground:         #e0e0e0;
   --sidebar-primary:            #00B4D8;
@@ -76,7 +179,19 @@
   --sidebar-border:             #2a3050;
   --sidebar-ring:               #00B4D8;
 
-  /* ── UT Instrument-specific tokens ────────────────────────────────────────── */
+  /* ── UT Display Tokens ──────────────────────────────────────────────────────
+   * These control the A-scan canvas rendered by AScanDisplay. Light mode uses
+   * muted tones so the waveform remains visible against a pale background.
+   * The Canvas 2D renderer reads these via getComputedStyle or through the
+   * NEU_COLORS_LIGHT constant that mirrors these values.
+   *
+   * - display-bg/inset: the oscilloscope screen background
+   * - grid/grid-minor:  graticule overlay (10-div major, subdivisions)
+   * - waveform/glow:    the live A-scan trace and its shadow
+   * - gate-a/gate-b:    measurement gate overlays (amber = Gate A, purple = B)
+   * - peak:             peak hold / envelope trace color
+   * - readout/glow:     digital thickness reading color
+   * ──────────────────────────────────────────────────────────────────────── */
   --ut-display-bg:     #e8ecf0;
   --ut-display-inset:  #dce2e8;
   --ut-grid:           rgba(8, 145, 178, 0.20);
@@ -89,7 +204,11 @@
   --ut-readout:        #0891b2;
   --ut-readout-glow:   rgba(8, 145, 178, 0.4);
 
-  /* LED states */
+  /* ── LED State Colors ───────────────────────────────────────────────────────
+   * Simulates physical LED indicators on instrument front panels.
+   * Each LED color has a solid fill + a glow variant for the box-shadow
+   * halo effect. Light mode uses softer glows to avoid visual noise.
+   * ──────────────────────────────────────────────────────────────────────── */
   --ut-led-on:         #0891b2;
   --ut-led-on-glow:    rgba(8, 145, 178, 0.45);
   --ut-led-off:        #c8d4dc;
@@ -100,14 +219,33 @@
   --ut-led-blue:       #0891b2;
   --ut-led-blue-glow:  rgba(8, 145, 178, 0.45);
 
-  /* Instrument surface / bezel / panel */
+  /* ── Instrument Surface / Bezel / Panel ─────────────────────────────────────
+   * Simulates the physical housing of an NDT instrument. Surface = face plate,
+   * bezel = raised frame around the display, bezel-edge = highlight edge.
+   * Trail is used for waveform persistence afterglow effects.
+   * ──────────────────────────────────────────────────────────────────────── */
   --ut-surface:        #d8dce4;
   --ut-surface-light:  #e2e6ee;
   --ut-bezel:          #ccd2dc;
   --ut-bezel-edge:     #b0b8c8;
   --ut-trail:          rgba(8, 145, 178, 0.35);
 
-  /* ── Instrument chrome tokens (page-level UI) ───────────────────────────── */
+  /* ── Instrument Chrome Tokens ───────────────────────────────────────────────
+   * "Chrome" = the page-level UI surrounding the A-scan display. These tokens
+   * control backgrounds, text hierarchy, accent colors, borders, and semantic
+   * states (stable, unstable, loss-of-signal) for the thickness page UI.
+   *
+   * Naming convention:
+   *   --inst-bg-*:       Background surfaces (main, alt, panel, header, inset, hint)
+   *   --inst-text-*:     Text hierarchy (primary, secondary, muted, dim)
+   *   --inst-accent-*:   Accent color + opacity variants (10%, 15%, border)
+   *   --inst-border-*:   Border colors (normal, subtle)
+   *   --inst-readout-*:  Measurement readout states (stable=teal, unstable=amber, los=gray)
+   *   --inst-*-bg:       Semantic state backgrounds (stable, unstable, los, warning, error)
+   *   --inst-badge/tag:  Status badge and tag backgrounds
+   *   --inst-hover:      Interactive hover state background
+   *   --inst-green/purple/blue: Additional semantic colors with bg variants
+   * ──────────────────────────────────────────────────────────────────────── */
   --inst-bg:              #f0f2f5;
   --inst-bg-alt:          #e8ecf0;
   --inst-bg-panel:        #f4f6f8;
@@ -146,26 +284,44 @@
   --inst-purple:          #7c3aed;
   --inst-purple-bg:       rgba(124, 58, 237, 0.12);
 
-  /* Info panel neumorphic tokens */
+  /* ── Info Panel Neumorphic Tokens ───────────────────────────────────────────
+   * The expandable info panels (Probe, Material, Beam Info) on the thickness
+   * page use a neumorphic (soft UI) design with layered shadows to create
+   * depth. These tokens control the outer shadow, inset shadow, highlight
+   * edge, and the active tab background tint.
+   * ──────────────────────────────────────────────────────────────────────── */
   --inst-panel-shadow-outer:  0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
   --inst-panel-shadow-inset:  inset 0 1px 3px rgba(0, 0, 0, 0.06);
   --inst-panel-highlight:     rgba(255, 255, 255, 0.7);
   --inst-panel-tab-active-bg: rgba(8, 145, 178, 0.08);
 
-  /* Legacy instrument chrome aliases (backward compat) */
+  /* ── Legacy Instrument Chrome Aliases ───────────────────────────────────────
+   * These predate the --inst-* token system. They are still referenced by
+   * .instrument-bezel, .instrument-inset, .instrument-display classes and
+   * the scrollbar styles. Kept for backward compatibility.
+   * Note: in light mode these still use dark values because the instrument
+   * bezel frame is always rendered dark regardless of theme.
+   * ──────────────────────────────────────────────────────────────────────── */
   --instrument-bezel:           #1e2232;
   --instrument-bezel-highlight: #2e3448;
   --instrument-bezel-shadow:    #0d1019;
   --instrument-surface:         #161a26;
   --instrument-inset:           #080b10;
 
-  /* Status colors */
+  /* ── Status Colors ──────────────────────────────────────────────────────────
+   * Semantic status palette used by LED indicators and status bar items.
+   * Green=online/stable, amber=warning, red=error/alarm, gray=idle/standby.
+   * ──────────────────────────────────────────────────────────────────────── */
   --status-online:  #2EC4B2;
   --status-warning: #FFB703;
   --status-error:   #E63946;
   --status-idle:    #7a8099;
 
-  /* Panel depth */
+  /* ── Panel Depth Shadows ────────────────────────────────────────────────────
+   * Multi-layer box-shadow presets that simulate physical depth on instrument
+   * panels. Panel = raised surface, inset = recessed display well,
+   * bezel = combination of inner highlight + outer drop shadow.
+   * ──────────────────────────────────────────────────────────────────────── */
   --ut-panel-shadow:   0 2px 12px rgba(0, 0, 0, 0.5),
                        0 1px 3px rgba(0, 0, 0, 0.3);
   --ut-inset-shadow:   inset 0 2px 8px rgba(0, 0, 0, 0.6),
@@ -173,14 +329,42 @@
   --ut-bezel-shadow:   inset 0 1px 0 rgba(255, 255, 255, 0.04),
                        0 2px 8px rgba(0, 0, 0, 0.5);
 
-  /* Typography scale (instrument) */
+  /* ── Typography Scale ───────────────────────────────────────────────────────
+   * Responsive font sizes for instrument readouts. Uses CSS clamp() to scale
+   * between a minimum (small screens) and maximum (large displays) with a
+   * viewport-relative middle value. This ensures readability on both desktop
+   * and tablet without explicit breakpoints.
+   *
+   * --text-reading:     The large thickness measurement number (e.g. "0.4532")
+   * --text-unit:        The unit label next to the reading (e.g. "IN")
+   * --text-label:       Small uppercase labels (e.g. "THICKNESS", "VELOCITY")
+   * --text-panel-title: Info panel header text (e.g. "PROBE", "MATERIAL")
+   * ──────────────────────────────────────────────────────────────────────── */
   --text-reading:     clamp(1.5rem, 3vw, 2.5rem);
   --text-unit:        clamp(0.65rem, 1.2vw, 0.85rem);
   --text-label:       clamp(0.6rem, 1vw, 0.75rem);
   --text-panel-title: clamp(0.7rem, 1.1vw, 0.85rem);
 }
 
+/* =============================================================================
+ * .dark — Dark Mode Overrides
+ * =============================================================================
+ * Applied when next-themes adds class="dark" to <html>. Only properties that
+ * differ from light mode are redeclared. Dark mode is the primary experience:
+ * it simulates the dim lighting of an NDT inspection environment and matches
+ * the dark CRT/LCD screens of real UT instruments.
+ *
+ * Key differences from light:
+ *   - Backgrounds shift to near-black (#0f1118, #0a0e14) for high contrast
+ *   - Waveform color brightens to vivid teal (#00d4aa) with stronger glow
+ *   - Readout color becomes neon green (#00ffcc) for maximum visibility
+ *   - Gate A shifts from amber to gold (#f0a030), Gate B to sky blue (#4488cc)
+ *   - LED glows intensify (higher alpha) for realistic luminous appearance
+ *   - Instrument chrome uses green-tinted dark (#0a0e14, #141e1a) to evoke
+ *     the green-phosphor aesthetic of classic UT equipment
+ * ============================================================================= */
 .dark {
+  /* ── UI Foundation (dark) ─────────────────────────────────────────────── */
   --background:        #0f1118;
   --foreground:        #e0e0e0;
   --card:              #161a26;
@@ -214,7 +398,13 @@
   --sidebar-border:             #2a3050;
   --sidebar-ring:               #00B4D8;
 
-  /* ── UT display tokens (dark) ─────────────────────────────────────────── */
+  /* ── UT Display Tokens (dark) ────────────────────────────────────────────
+   * Dark mode A-scan uses near-black background (#080b10) to maximize
+   * waveform contrast. The teal waveform (#00d4aa) and its glow create
+   * the signature phosphor-screen look of classic CRT-based UT instruments.
+   * Gate A shifts from amber to gold, Gate B from purple to blue — both
+   * chosen for readability against the dark canvas.
+   * ──────────────────────────────────────────────────────────────────────── */
   --ut-display-bg:     #080b10;
   --ut-display-inset:  #060810;
   --ut-grid:           rgba(0, 180, 160, 0.25);
@@ -226,6 +416,12 @@
   --ut-peak:           #e04050;
   --ut-readout:        #00ffcc;
   --ut-readout-glow:   rgba(0, 255, 204, 0.6);
+
+  /* ── LED State Colors (dark) ─────────────────────────────────────────────
+   * LEDs glow brighter in dark mode (higher alpha on glow shadows) to
+   * simulate the more prominent appearance of physical LEDs in dim lighting.
+   * The off-state uses a very dark teal (#1a3030) instead of light gray.
+   * ──────────────────────────────────────────────────────────────────────── */
   --ut-led-on:         #40e0c0;
   --ut-led-on-glow:    rgba(64, 224, 192, 0.65);
   --ut-led-off:        #1a3030;
@@ -235,13 +431,28 @@
   --ut-led-amber-glow: rgba(255, 183, 3, 0.55);
   --ut-led-blue:       #00B4D8;
   --ut-led-blue-glow:  rgba(0, 180, 216, 0.55);
+
+  /* ── Instrument Surface (dark) ───────────────────────────────────────── */
   --ut-surface:        #252a3a;
   --ut-surface-light:  #2e3448;
   --ut-bezel:          #1e2232;
   --ut-bezel-edge:     #3a4060;
   --ut-trail:          rgba(0, 180, 216, 0.4);
 
-  /* ── Instrument chrome tokens (dark) ──────────────────────────────────── */
+  /* ── Instrument Chrome Tokens (dark) ─────────────────────────────────────
+   * Dark chrome uses green-tinted blacks (e.g. #0a0e14, #141e1a) rather
+   * than pure neutral blacks. This subtle green tint creates visual
+   * cohesion with the teal waveform and evokes the phosphor-green aesthetic
+   * of legacy CRT oscilloscopes used in early UT instruments.
+   *
+   * Text hierarchy shifts to green-tinted grays (#a0dcc8 down to #4a8a78)
+   * so that instrument text harmonizes with the waveform color.
+   *
+   * Readout states remain semantically consistent:
+   *   stable = bright neon green (#00ffcc) — measurement locked
+   *   unstable = gold (#f0a030) — measurement fluctuating
+   *   los = dim gray (#5a6a68) — loss of signal / no contact
+   * ──────────────────────────────────────────────────────────────────────── */
   --inst-bg:              #0a0e14;
   --inst-bg-alt:          #0d1218;
   --inst-bg-panel:        #0d1319;
@@ -280,17 +491,43 @@
   --inst-purple:          #cc88ee;
   --inst-purple-bg:       rgba(170, 68, 204, 0.20);
 
-  /* Info panel neumorphic tokens (dark) */
+  /* ── Info Panel Neumorphic Tokens (dark) ─────────────────────────────────
+   * Shadows are deeper in dark mode (higher alpha) to maintain the
+   * neumorphic depth illusion against very dark backgrounds. The highlight
+   * is nearly invisible (4% white) to avoid washing out the dark surface.
+   * ──────────────────────────────────────────────────────────────────────── */
   --inst-panel-shadow-outer:  0 1px 4px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.2);
   --inst-panel-shadow-inset:  inset 0 1px 4px rgba(0, 0, 0, 0.3);
   --inst-panel-highlight:     rgba(255, 255, 255, 0.04);
   --inst-panel-tab-active-bg: rgba(0, 212, 170, 0.10);
 }
 
+/* =============================================================================
+ * @theme inline — Tailwind CSS 4 Token Bridge
+ * =============================================================================
+ * Tailwind 4 replaces tailwind.config.js with @theme blocks. This section
+ * maps our CSS custom properties to Tailwind's token namespace so they can
+ * be used with utility classes like bg-primary, text-muted-foreground, etc.
+ *
+ * The --color-* prefix is Tailwind 4's convention for color tokens.
+ * The --radius-* prefix registers border-radius scale tokens.
+ * The --font-* prefix registers font family stacks.
+ *
+ * The "inline" keyword tells Tailwind to process this block at build time
+ * without needing an external config file.
+ *
+ * shadcn/ui components rely on these token names (e.g., bg-card, text-primary)
+ * so this mapping must stay in sync with the :root variables above.
+ * ============================================================================= */
 @theme inline {
+  /* Font stacks: Inter for UI text, JetBrains Mono for instrument readings */
   --font-sans: "Inter", "Inter Fallback", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Geist Mono", "Geist Mono Fallback", monospace;
 
+  /* ── shadcn/ui semantic color tokens ────────────────────────────────────
+   * These map our CSS vars into Tailwind's color system. Each --color-X
+   * becomes usable as bg-X, text-X, border-X, etc. in Tailwind classes.
+   * ──────────────────────────────────────────────────────────────────────── */
   --color-background:             var(--background);
   --color-foreground:             var(--foreground);
   --color-card:                   var(--card);
@@ -316,11 +553,16 @@
   --color-chart-4:                var(--chart-4);
   --color-chart-5:                var(--chart-5);
 
+  /* ── Border radius scale ────────────────────────────────────────────────
+   * Derived from the base --radius (0.375rem / 6px). Components use
+   * rounded-sm, rounded-md, rounded-lg, rounded-xl via these tokens.
+   * ──────────────────────────────────────────────────────────────────────── */
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
   --radius-lg: calc(var(--radius) + 2px);
   --radius-xl: calc(var(--radius) + 6px);
 
+  /* ── Sidebar color tokens (for shadcn/ui sidebar component) ─────────── */
   --color-sidebar:                    var(--sidebar);
   --color-sidebar-foreground:         var(--sidebar-foreground);
   --color-sidebar-primary:            var(--sidebar-primary);
@@ -330,7 +572,11 @@
   --color-sidebar-border:             var(--sidebar-border);
   --color-sidebar-ring:               var(--sidebar-ring);
 
-  /* UT custom Tailwind tokens */
+  /* ── UT-specific Tailwind tokens ────────────────────────────────────────
+   * These extend Tailwind's color system with UT instrument colors, enabling
+   * classes like bg-ut-display-bg, text-ut-waveform, border-ut-gate-a, etc.
+   * Used in components that need Tailwind utility access to canvas colors.
+   * ──────────────────────────────────────────────────────────────────────── */
   --color-ut-display-bg:   var(--ut-display-bg);
   --color-ut-grid:         var(--ut-grid);
   --color-ut-grid-minor:   var(--ut-grid-minor);
@@ -347,8 +593,19 @@
 }
 
 /* =============================================================================
-   Base layer
-   ============================================================================= */
+ * Base Layer — Global Resets and Defaults
+ * =============================================================================
+ * Tailwind's @layer base ensures these styles have the lowest specificity and
+ * can be overridden by component/utility classes. Key decisions:
+ *
+ *   - All elements get border-color and outline from theme tokens (consistent)
+ *   - Body uses antialiased rendering + OpenType features for Inter font
+ *     (cv02-cv04 enable geometric letterforms, cv11 = single-storey 'a')
+ *   - html/body overflow:hidden + height:100% — the app is a full-viewport
+ *     instrument simulator, not a scrollable document
+ *   - Monospaced contexts use tabular-nums so digit columns align perfectly
+ *     in thickness readouts and parameter displays
+ * ============================================================================= */
 
 @layer base {
   * {
@@ -370,8 +627,18 @@
 }
 
 /* =============================================================================
-   Typography - Instrument Readings
-   ============================================================================= */
+ * Typography — Instrument Reading Classes
+ * =============================================================================
+ * Reusable typography classes for the instrument readout display. These are
+ * used on the thickness page for the primary measurement, unit labels, field
+ * labels, and panel headers. All sizes come from the --text-* clamp() scale
+ * defined in :root, which provides responsive sizing without breakpoints.
+ *
+ * .reading-primary — The large thickness number (monospace, bold, tight tracking)
+ * .reading-unit    — The unit abbreviation beside the reading ("IN" / "MM")
+ * .reading-label   — Small uppercase labels for measurement fields
+ * .panel-title     — Info panel section headers (PROBE, MATERIAL, etc.)
+ * ============================================================================= */
 
 .reading-primary {
   font-family: var(--font-mono);
@@ -408,8 +675,13 @@
 }
 
 /* =============================================================================
-   Custom Scrollbars
-   ============================================================================= */
+ * Custom Scrollbars
+ * =============================================================================
+ * Thin, themed scrollbars that match the instrument aesthetic. Webkit
+ * (Chrome/Edge/Safari) gets full customization; Firefox gets the simpler
+ * scrollbar-width/scrollbar-color API. Both use the legacy --instrument-inset
+ * track color to blend into the dark bezel framing.
+ * ============================================================================= */
 
 ::-webkit-scrollbar {
   width: 6px;
@@ -442,8 +714,25 @@
 }
 
 /* =============================================================================
-   LED Indicator Animations
-   ============================================================================= */
+ * LED Indicator System
+ * =============================================================================
+ * Simulates physical LED indicators found on NDT instrument front panels.
+ * Each LED is an 8x8 circle with an inset shadow (simulates the plastic lens
+ * dome) and an outer glow (simulates light emission).
+ *
+ * States:
+ *   .led          — Base: circle shape + inset shadow
+ *   .led-green    — Steady green (online/stable measurement)
+ *   .led-amber    — Steady amber (warning/unstable reading)
+ *   .led-red      — Steady red (alarm/error/loss of signal)
+ *   .led-off      — Inactive (dark, no glow)
+ *   .*-blink      — Animated variants with pulsing glow keyframes
+ *
+ * Blink speeds are intentionally different per severity:
+ *   Green: 1.0s (calm, informational)
+ *   Amber: 0.6s (attention-getting)
+ *   Red:   0.4s (urgent, alarm-like)
+ * ============================================================================= */
 
 .led {
   width: 8px;
@@ -495,6 +784,12 @@
   box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3);
 }
 
+/* ── LED Blink Keyframes ──────────────────────────────────────────────────
+ * Each keyframe animates between full-glow and dim states. The glow radius
+ * shrinks and opacity drops at 50% to create a realistic LED pulse effect.
+ * The inset shadow is maintained throughout to preserve the 3D lens look.
+ * ──────────────────────────────────────────────────────────────────────── */
+
 @keyframes led-blink-green {
   0%, 100% { box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3), 0 0 6px rgba(46, 196, 178, 0.5); opacity: 1; }
   50% { box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.3), 0 0 2px rgba(46, 196, 178, 0.2); opacity: 0.6; }
@@ -511,8 +806,19 @@
 }
 
 /* =============================================================================
-   Instrument Bezel / Frame Styling
-   ============================================================================= */
+ * Instrument Chrome — Bezel / Frame / Display Shell
+ * =============================================================================
+ * These classes simulate the physical housing of a portable UT instrument.
+ * The design uses multi-layer gradients and box-shadows to create depth:
+ *
+ * .instrument-bezel   — The outer frame (raised, beveled edges via gradient)
+ * .instrument-inset   — Recessed panel areas (sunken via inset shadows)
+ * .instrument-display — The LCD/CRT screen well (deep inset + vignette)
+ * .instrument-label   — Silkscreen-style labels on the instrument face
+ *
+ * These use the legacy --instrument-* tokens which remain dark-toned in
+ * both themes, because physical instrument bezels are always dark plastic.
+ * ============================================================================= */
 
 .instrument-bezel {
   background: linear-gradient(
@@ -559,8 +865,16 @@
 }
 
 /* =============================================================================
-   Button Press Effects
-   ============================================================================= */
+ * Instrument Buttons — Press Effects
+ * =============================================================================
+ * Physical button simulation with gradient shading, drop shadow, and a 1px
+ * translateY on :active to mimic tactile press feedback.
+ *
+ * .instrument-btn         — Default (neutral surface gradient)
+ * .instrument-btn-primary — Primary action (teal gradient with glow)
+ *
+ * Both use 0.08s transition for snappy feel matching real membrane switches.
+ * ============================================================================= */
 
 .instrument-btn {
   position: relative;
@@ -633,7 +947,15 @@
   transform: translateY(1px);
 }
 
-/* Soft-key style (row of buttons beneath display) */
+/* =============================================================================
+ * Softkey Bar
+ * =============================================================================
+ * Row of 7 programmable buttons below the A-scan display, mimicking the
+ * membrane softkeys on real UT instruments (GAIN, RANGE, PULSER, RCVR,
+ * BEAM, MEAS, SETUP). Monospace font + uppercase for the industrial look.
+ * Active state uses a teal underline indicator matching the primary color.
+ * ============================================================================= */
+
 .softkey {
   padding: 6px 12px;
   font-family: var(--font-mono);
@@ -660,8 +982,23 @@
 }
 
 /* =============================================================================
-   CRT Scanline Effect (toggleable via class on parent)
-   ============================================================================= */
+ * CRT Display Effects
+ * =============================================================================
+ * Optional visual effects that simulate vintage CRT oscilloscope displays.
+ * Applied via CSS classes on parent containers of the A-scan canvas.
+ *
+ * .crt-effect — Adds horizontal scanlines via a repeating-linear-gradient
+ *               pseudo-element. Lines are 2px transparent / 2px semi-opaque
+ *               black. z-index:10 ensures they overlay the canvas.
+ *
+ * .crt-glow   — Adds a subtle radial phosphor glow centered on the display.
+ *               Uses the teal color (64, 224, 192) at 3% opacity for a faint
+ *               green-tinted center brightness typical of P31 phosphor CRTs.
+ *               z-index:5 places it behind scanlines but above the canvas.
+ *
+ * Both use pointer-events:none so they do not interfere with canvas
+ * interaction (gate dragging, zoom gestures, etc.).
+ * ============================================================================= */
 
 .crt-effect {
   position: relative;
@@ -703,8 +1040,13 @@
 }
 
 /* =============================================================================
-   Navigation
-   ============================================================================= */
+ * Navigation Tabs
+ * =============================================================================
+ * Top navbar tab styling for the 3 active routes (Home, Thickness, Profile).
+ * Uses the sans-serif font at small size with subtle hover/active states.
+ * Active tab gets a teal background tint + bottom border indicator via
+ * ::after pseudo-element.
+ * ============================================================================= */
 
 .nav-tab {
   position: relative;
@@ -745,8 +1087,13 @@
 }
 
 /* =============================================================================
-   Status Bar
-   ============================================================================= */
+ * Status Bar
+ * =============================================================================
+ * Bottom status bar showing instrument state (battery, PRF, gain, mode).
+ * Uses the bezel background color to visually anchor it to the instrument
+ * frame. Monospace font at small size for the technical readout aesthetic.
+ * flex-shrink:0 prevents it from collapsing when the A-scan display grows.
+ * ============================================================================= */
 
 .status-bar {
   display: flex;
@@ -775,8 +1122,13 @@
 }
 
 /* =============================================================================
-   Mode Card (Landing Page)
-   ============================================================================= */
+ * Mode Cards — Landing Page
+ * =============================================================================
+ * The home page (/) displays 2 clickable cards (Thickness Gauging, Inspector
+ * Profile). Each card has a subtle gradient overlay on hover and lifts up 2px
+ * with a teal-tinted shadow. The ::before pseudo-element provides the
+ * directional gradient highlight that fades in on hover.
+ * ============================================================================= */
 
 .mode-card {
   position: relative;
@@ -841,16 +1193,33 @@
 }
 
 /* =============================================================================
-   Panel transitions
-   ============================================================================= */
+ * Panel Transitions
+ * =============================================================================
+ * Shared transition curve for expanding/collapsing info panels, parameter
+ * drawers, and other animated UI state changes. Uses a Material Design-style
+ * ease curve for natural deceleration.
+ * ============================================================================= */
 
 .panel-transition {
   transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* =============================================================================
-   Info Panel Neumorphic Styling
-   ============================================================================= */
+ * Info Panels — Neumorphic Expandable Panels
+ * =============================================================================
+ * The thickness page has a 4-column bar of expandable info panels (PROBE,
+ * MATERIAL, BEAM INFO, placeholder). These use neumorphic (soft UI) styling
+ * with layered shadows to create a tactile, recessed-panel appearance.
+ *
+ * Structure:
+ *   .info-tab-header      — Clickable header row (expand/collapse toggle)
+ *   .info-tab-header .chevron — Rotation-animated expand indicator
+ *   .info-panel-content   — Expanded content area (inset shadow for depth)
+ *   .info-panel-field     — Single label:value row within a panel
+ *
+ * The [data-expanded] attribute on headers drives visual state changes
+ * (background tint, bottom border, chevron rotation) without JS class toggling.
+ * ============================================================================= */
 
 .info-tab-header {
   width: 100%;
@@ -920,8 +1289,18 @@
 }
 
 /* =============================================================================
-   Info Panel Dock Positions
-   ============================================================================= */
+ * Info Panel Dock Positions
+ * =============================================================================
+ * The info panels container supports 3 dock positions (top, left, bottom),
+ * allowing the user to reposition the info bar relative to the A-scan display.
+ * Each dock mode changes the flex direction and panel sizing:
+ *
+ *   dock-top:    Horizontal row above A-scan, 4 columns at 25% width each
+ *   dock-left:   Vertical stack to the left of A-scan, fixed 220px width
+ *   dock-bottom: Horizontal row below A-scan, 4 columns at 25% width each
+ *
+ * The dock-control-btn provides a small icon button for switching positions.
+ * ============================================================================= */
 
 .info-panels-container {
   flex-shrink: 0;
@@ -991,7 +1370,10 @@
   background: var(--inst-hover);
 }
 
-/* Scan surface cursor */
+/* ── Scan Surface Cursor ──────────────────────────────────────────────────
+ * Hides the OS cursor over the A-scan canvas area. The canvas renders its
+ * own crosshair cursor for precision positioning of gates and measurements.
+ * ──────────────────────────────────────────────────────────────────────── */
 .scan-surface {
   cursor: none;
 }
@@ -1001,8 +1383,14 @@
 }
 
 /* =============================================================================
-   Battery indicator
-   ============================================================================= */
+ * Battery Indicator
+ * =============================================================================
+ * CSS-only battery icon for the status bar. The outer box is the battery
+ * body (20x10px), the ::after pseudo-element is the positive terminal nub
+ * (2x4px on the right edge). The .battery-fill child is positioned
+ * absolutely inside and its width is set dynamically via inline styles
+ * to represent charge level.
+ * ============================================================================= */
 
 .battery-icon {
   position: relative;
@@ -1033,8 +1421,13 @@
 }
 
 /* =============================================================================
-   Focus Styles (Accessibility)
-   ============================================================================= */
+ * Focus Styles — Accessibility
+ * =============================================================================
+ * Keyboard focus indicators for accessibility compliance. All focusable
+ * elements get a visible teal outline. Interactive elements (buttons, inputs)
+ * use a double-ring pattern (background color gap + primary color ring) for
+ * higher contrast against both light and dark backgrounds.
+ * ============================================================================= */
 
 :focus-visible {
   outline: 2px solid var(--primary);
@@ -1055,8 +1448,12 @@ textarea:focus-visible,
 }
 
 /* =============================================================================
-   Responsive
-   ============================================================================= */
+ * Responsive Breakpoints
+ * =============================================================================
+ * Minimal breakpoint adjustments. Most responsiveness comes from the clamp()
+ * typography scale and flexbox layouts. Only the status bar and mode cards
+ * need explicit mobile tweaks (tighter padding/gaps on small screens).
+ * ============================================================================= */
 
 @media (max-width: 768px) {
   .status-bar {
@@ -1071,8 +1468,13 @@ textarea:focus-visible,
 }
 
 /* =============================================================================
-   Print Styles
-   ============================================================================= */
+ * Print Styles
+ * =============================================================================
+ * Overrides for printing thickness reports or calibration records. Strips out
+ * all decorative elements (shadows, animations, LEDs, softkeys, nav tabs)
+ * and forces a white background with high-contrast black text. The instrument
+ * bezel/display get simplified to plain bordered boxes.
+ * ============================================================================= */
 
 @media print {
   :root {
@@ -1116,8 +1518,14 @@ textarea:focus-visible,
 }
 
 /* =============================================================================
-   Utility: fade-in for page transitions
-   ============================================================================= */
+ * Fade-In Page Transition Animation
+ * =============================================================================
+ * A simple fade-in-up animation for page content. Used on route transitions
+ * to provide visual continuity when navigating between pages. The delay
+ * variants (1-5) create a staggered cascade effect where each element
+ * appears 50ms after the previous one. Initial opacity:0 prevents flash
+ * of unstyled content before the animation starts.
+ * ============================================================================= */
 
 @keyframes fade-in-up {
   from {
@@ -1141,8 +1549,13 @@ textarea:focus-visible,
 .animate-fade-in-up-delay-5 { animation-delay: 0.25s; opacity: 0; }
 
 /* =============================================================================
-   Reduced Motion
-   ============================================================================= */
+ * Reduced Motion Preference
+ * =============================================================================
+ * Respects the user's OS-level "reduce motion" accessibility setting.
+ * Effectively disables all animations and transitions by setting their
+ * durations to near-zero. This covers LED blinks, panel transitions,
+ * fade-in animations, and any other motion in the UI.
+ * ============================================================================= */
 
 @media (prefers-reduced-motion: reduce) {
   *,

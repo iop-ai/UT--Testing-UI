@@ -1,3 +1,42 @@
+/**
+ * AScanDisplay — Primary A-scan oscilloscope visualization (HTML5 Canvas 2D)
+ *
+ * An A-scan plots signal amplitude (Y-axis, 0–100% FSH or dB) against sound
+ * path / time-of-flight (X-axis). It is the fundamental UT display: each
+ * vertical spike represents an ultrasonic echo returning from a reflector
+ * (backwall, flaw, interface, etc.).
+ *
+ * This component is consumed exclusively by the thickness page (`/thickness`)
+ * and renders into a double-buffered canvas pair:
+ *   - Main canvas: waveform, gates, graticule, DAC curves, badges, axis labels
+ *   - Persistence canvas: phosphor afterglow trail composited behind the main
+ *
+ * Rendering pipeline (drawn back-to-front each frame):
+ *   1. Background fill + radial vignette (CRT screen simulation)
+ *   2. Graticule grid (lines / dots / off) + center crosshair
+ *   3. Rejection band overlay (suppresses low-amplitude noise)
+ *   4. Gates (IF, A, B) — time windows with threshold lines; when the
+ *      waveform crosses a gate threshold the gate "triggers" and a peak
+ *      marker + measurement appears
+ *   5. DAC curve overlay (primary, -6 dB, -14 dB)
+ *   6. Initial Pulse "IP" label (visible for single-element probes)
+ *   7. Peak hold trace + peak memory / envelope accumulation
+ *   8. Waveform stroke with glow shadow + optional gradient fill
+ *   9. Persistence afterglow (composited from persistence canvas at 40% alpha)
+ *  10. Cursors, reference cursor, axis labels, status badges
+ *
+ * Theme-aware: `useTheme()` from next-themes selects between NEU_COLORS (dark)
+ * and NEU_COLORS_LIGHT palettes. All canvas drawing reads from the active
+ * palette so colors update instantly on theme toggle.
+ *
+ * Key UT concepts used here:
+ *   - FSH (Full Scale Height): Normalized 0–100% amplitude scale
+ *   - Gates: Timed measurement windows with amplitude thresholds
+ *   - Rectification: RF (bipolar), half-wave (+only), full-wave (absolute)
+ *   - DAC (Distance Amplitude Correction): Compensates signal loss over distance
+ *   - TCG (Time Corrected Gain): Gain-vs-time curve that flattens the DAC
+ *   - Persistence: Phosphor afterglow effect showing recent waveform history
+ */
 "use client"
 
 import { useRef, useEffect, useMemo, useState, useCallback } from "react"
@@ -5,10 +44,15 @@ import { useTheme } from "next-themes"
 import type { WaveformPoint, SignalConfig, GateConfig, GateMeasurement } from "@/lib/ut-signal"
 import { linearToDb } from "@/lib/ut-signal"
 
-// ── Neumorphic color scheme for premium recessed instrument display ──────────
-// Single cohesive scheme replaces the old multi-phosphor presets.
-// All colors are tuned to the teal primary / dark instrument aesthetic.
+// ═══════════════════════════════════════════════════════════════════════════════
+// COLOR PALETTES — Neumorphic dark & light schemes for Canvas 2D rendering
+// ═══════════════════════════════════════════════════════════════════════════════
+// Each palette defines every color the canvas uses: waveform trace, gates,
+// graticule, text, DAC curves, status indicators, etc. The active palette is
+// selected at render time via useTheme() so both canvases stay in sync with
+// the CSS theme class on <html>.
 
+// Type contract for a complete canvas color palette
 interface NeuColors {
   waveform: string
   waveformGlow: string
@@ -40,6 +84,7 @@ interface NeuColors {
   tcgBadge: string
 }
 
+// Dark mode palette — teal waveform on near-black background, gold Gate A, blue Gate B
 const NEU_COLORS: NeuColors = {
   waveform: "#00d4aa",
   waveformGlow: "rgba(0, 212, 170, 0.55)",
@@ -71,7 +116,7 @@ const NEU_COLORS: NeuColors = {
   tcgBadge: "rgba(60, 200, 120, 0.9)",
 }
 
-// ── Light mode colors for theme-aware canvas ─────────────────────────────────
+// Light mode palette — darker teal waveform on light gray, amber Gate A, blue Gate B
 const NEU_COLORS_LIGHT: NeuColors = {
   waveform: "#0891b2",
   waveformGlow: "rgba(8, 145, 178, 0.35)",
@@ -103,16 +148,28 @@ const NEU_COLORS_LIGHT: NeuColors = {
   tcgBadge: "rgba(13, 148, 136, 0.9)",
 }
 
-// ── Keep the old PhosphorScheme type for backward-compat props ───────────────
+// Legacy phosphor selector — retained for prop compatibility but no longer drives rendering
 type PhosphorScheme = "green" | "yellow" | "white" | "blue"
 
-// ── Types ─────────────────────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════════════════════
+// TYPE DEFINITIONS
+// ═══════════════════════════════════════════════════════════════════════════════
 
+// Measurement cursor placed by clicking on the canvas (when enableCursors is true)
 interface CursorPosition {
   time: number
   amplitude: number
 }
 
+/**
+ * Props for the AScanDisplay component.
+ *
+ * Required props supply the waveform data, signal configuration, display state
+ * (frozen, rectification, units), and measurement context (gates, velocity).
+ * Optional props add advanced features: DAC curves, zoom, cursors, display
+ * modes, peak memory, and TCG indication. All optional props have safe defaults
+ * so the component works with minimal configuration.
+ */
 interface AScanDisplayProps {
   waveform: WaveformPoint[]
   signal: SignalConfig
@@ -153,6 +210,10 @@ interface AScanDisplayProps {
   onClearPeakMemory?: () => void
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// COMPONENT
+// ═══════════════════════════════════════════════════════════════════════════════
+
 export function AScanDisplay({
   waveform,
   signal,
@@ -183,28 +244,35 @@ export function AScanDisplay({
   zoomMode = "off",
   onClearPeakMemory,
 }: AScanDisplayProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const persistenceCanvasRef = useRef<HTMLCanvasElement>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const [peakWaveform, setPeakWaveform] = useState<WaveformPoint[]>([])
-  const [peakMemoryWaveform, setPeakMemoryWaveform] = useState<WaveformPoint[]>([])
-  const [dimensions, setDimensions] = useState({ width: 800, height: 450 })
-  const [cursor1, setCursor1] = useState<CursorPosition | null>(null)
-  const [cursor2, setCursor2] = useState<CursorPosition | null>(null)
-  const [settingCursor, setSettingCursor] = useState<1 | 2>(1)
-  const [gateAFlash, setGateAFlash] = useState(false)
-  const [gateBFlash, setGateBFlash] = useState(false)
-  const prevTriggeredA = useRef(false)
+  // ── Refs & State ──────────────────────────────────────────────────────────
+  const canvasRef = useRef<HTMLCanvasElement>(null)             // Main drawing surface
+  const persistenceCanvasRef = useRef<HTMLCanvasElement>(null)  // Off-screen phosphor afterglow buffer
+  const containerRef = useRef<HTMLDivElement>(null)             // Outer div for ResizeObserver
+  const [peakWaveform, setPeakWaveform] = useState<WaveformPoint[]>([])        // Peak-hold envelope (max of all frames)
+  const [peakMemoryWaveform, setPeakMemoryWaveform] = useState<WaveformPoint[]>([]) // Accumulated peak memory trace
+  const [dimensions, setDimensions] = useState({ width: 800, height: 450 })    // Canvas pixel dimensions (responsive)
+  const [cursor1, setCursor1] = useState<CursorPosition | null>(null)          // First measurement cursor
+  const [cursor2, setCursor2] = useState<CursorPosition | null>(null)          // Second measurement cursor
+  const [settingCursor, setSettingCursor] = useState<1 | 2>(1)                 // Which cursor the next click places
+  const [gateAFlash, setGateAFlash] = useState(false)   // 150 ms flash on Gate A trigger edge
+  const [gateBFlash, setGateBFlash] = useState(false)    // 150 ms flash on Gate B trigger edge
+  const prevTriggeredA = useRef(false)   // Previous frame trigger state for edge detection
   const prevTriggeredB = useRef(false)
   const animFrameRef = useRef<number>(0)
-  const persistenceFrameCount = useRef(0)
+  const persistenceFrameCount = useRef(0)  // Frame counter — persistence fades every 3rd frame
 
-  // Theme-aware color scheme: dark mode uses original NEU_COLORS, light mode uses lighter palette
+  // ── Theme-aware palette selection ─────────────────────────────────────────
+  // Reads the current theme from next-themes; every canvas draw call reads
+  // from `colors` so the display repaints correctly on theme toggle.
   const { theme } = useTheme()
   const colors = theme === "light" ? NEU_COLORS_LIGHT : NEU_COLORS
 
   // ── Time range calculation with zoom/expansion support ────────────────────
+  // Converts the physical range (mm or in) into a microsecond time window for
+  // the X-axis. When a zoom mode is active the window narrows around the
+  // selected gate, expanding that region to fill the display.
   const timeRange = useMemo(() => {
+    // Convert range to round-trip time: t = 2d/v (factor of 2000 for mm→us)
     const fullMax = (signal.range * 2000) / effectiveVelocity + signal.delay
     const fullMin = signal.delay
 
@@ -255,6 +323,9 @@ export function AScanDisplay({
   }, [signal.range, effectiveVelocity, timeRange])
 
   // ── Gate trigger flash detection ──────────────────────────────────────────
+  // Detects the rising edge of a gate trigger (false→true transition) and
+  // fires a 150 ms visual flash on the gate's threshold line and fill.
+  // This gives the operator instant feedback that a signal crossed the gate.
   useEffect(() => {
     const aTriggered = gateAMeasurement?.triggered ?? false
     if (aTriggered && !prevTriggeredA.current) {
@@ -276,6 +347,9 @@ export function AScanDisplay({
   }, [gateBMeasurement?.triggered])
 
   // ── Peak hold update ──────────────────────────────────────────────────────
+  // Maintains a running maximum-amplitude envelope across all frames. Each new
+  // waveform sample is compared against the stored peak; the larger value wins.
+  // The resulting trace shows the highest signal ever seen at each time position.
   useEffect(() => {
     if (peakHold && !frozen) {
       setPeakWaveform((prev) => {
@@ -291,6 +365,9 @@ export function AScanDisplay({
   }, [waveform, peakHold, frozen])
 
   // ── Peak memory accumulation for displayMode peak-memory / peak-envelope ─
+  // Similar to peak hold but rendered as a separate amber trace (peak-memory)
+  // or as a filled envelope (peak-envelope). Cleared when parent changes the
+  // onClearPeakMemory callback identity.
   useEffect(() => {
     if ((displayMode === "peak-memory" || displayMode === "peak-envelope") && !frozen) {
       setPeakMemoryWaveform((prev) => {
@@ -330,6 +407,10 @@ export function AScanDisplay({
   }, [])
 
   // ── SNR calculation ───────────────────────────────────────────────────────
+  // Computes Signal-to-Noise Ratio in dB: 20*log10(peakSignal / rmsNoise).
+  // Ignores the initial pulse region (< 2 us) and uses a 10% threshold to
+  // separate "noise floor" samples from "signal" samples. Displayed in the
+  // status bar with color coding: green (>20 dB), amber (12–20), red (<12).
   const snr = useMemo(() => {
     if (waveform.length === 0) return null
 
@@ -361,6 +442,9 @@ export function AScanDisplay({
   }, [waveform])
 
   // ── Cursor click handler ──────────────────────────────────────────────────
+  // Maps a mouse click in pixel space back to (time, amplitude) coordinates
+  // and alternates between placing cursor C1 and C2. When both cursors are
+  // placed, a delta measurement (distance + dB difference) is drawn between them.
   const handleCanvasClick = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (!enableCursors) return
@@ -407,7 +491,28 @@ export function AScanDisplay({
     [enableCursors, dimensions, timeRange, rectification, settingCursor],
   )
 
-  // ── Main drawing effect ───────────────────────────────────────────────────
+  // ═════════════════════════════════════════════════════════════════════════
+  // MAIN DRAW LOOP — runs on every dependency change (effectively every frame)
+  // ═════════════════════════════════════════════════════════════════════════
+  // This single useEffect contains the entire Canvas 2D rendering pipeline.
+  // Drawing order matters: later stages paint over earlier ones (painter's
+  // algorithm). The pipeline is:
+  //   1. Persistence fade (off-screen canvas)
+  //   2. Background + vignette
+  //   3. Graticule (grid)
+  //   4. Rejection band
+  //   5. Gates (IF → A → B)
+  //   6. DAC curves
+  //   7. Initial Pulse label
+  //   8. Peak hold / peak memory traces
+  //   9. Live waveform stroke + fill
+  //  10. Persistence composite
+  //  11. Cursors + reference cursor
+  //  12. Axis labels + titles
+  //  13. Plot border
+  //  14. Zoom indicator
+  //  15. Frozen overlay
+  //  16. Status badges (PEAK, PK MEM, TCG, DAC, cursor mode)
   useEffect(() => {
     const canvas = canvasRef.current
     const persistenceCanvas = persistenceCanvasRef.current
@@ -428,7 +533,12 @@ export function AScanDisplay({
 
     if (plotWidth <= 0 || plotHeight <= 0) return
 
-    // ── Persistence / afterglow effect ────────────────────────────────────
+    // ── STAGE 1: Persistence / afterglow effect ──────────────────────────
+    // Every 3rd frame, partially erase the persistence canvas using
+    // "destination-out" compositing (subtractive alpha). This creates a
+    // phosphor decay trail: old traces fade gradually while the current
+    // waveform stays bright. The persistence canvas is composited onto the
+    // main canvas later (stage 10) at 40% opacity.
     if (showPersistence && !frozen) {
       persistenceFrameCount.current++
       if (persistenceFrameCount.current % 3 === 0) {
@@ -439,7 +549,7 @@ export function AScanDisplay({
       }
     }
 
-    // ── Clear main canvas with dark background ───────────────────────────
+    // ── STAGE 2a: Clear main canvas with background fill ─────────────────
     ctx.fillStyle = colors.background
     ctx.fillRect(0, 0, width, height)
 
@@ -447,8 +557,9 @@ export function AScanDisplay({
     ctx.fillStyle = colors.plotBackground
     ctx.fillRect(padding.left, padding.top, plotWidth, plotHeight)
 
-    // ── Inner vignette effect (CRT/LCD screen simulation) ────────────────
-    // Radial gradient darker at the edges, transparent in center
+    // ── STAGE 2b: Inner vignette effect (CRT/LCD screen simulation) ──────
+    // Radial gradient darkens the plot edges, simulating the look of a
+    // recessed CRT display. Transparent at center, 25% black at edges.
     const vignetteGrad = ctx.createRadialGradient(
       padding.left + plotWidth / 2,
       padding.top + plotHeight / 2,
@@ -463,7 +574,10 @@ export function AScanDisplay({
     ctx.fillStyle = vignetteGrad
     ctx.fillRect(padding.left, padding.top, plotWidth, plotHeight)
 
-    // ── 10x10 Graticule - supports dots, lines, or off ──────────────────
+    // ── STAGE 3: Graticule (10x10 grid with 5 minor subdivisions per major)
+    // Three styles: "lines" draws a full mesh, "dots" draws only at grid
+    // intersections, "off" skips the grid entirely. A center crosshair is
+    // always drawn (dashed in dot mode) for amplitude/time reference.
     const majorDivisionsX = 10
     const majorDivisionsY = 10
     const minorPerMajor = 5
@@ -558,7 +672,8 @@ export function AScanDisplay({
     }
     // gridStyle === "off" -- no graticule drawn
 
-    // Zero line emphasis for RF mode (always drawn regardless of grid style)
+    // Zero-line emphasis for RF mode — in RF (unrectified) mode the waveform
+    // swings above and below the center baseline; this line marks 0% amplitude.
     if (rectification === "rf") {
       ctx.strokeStyle = colors.graticuleMajor
       ctx.lineWidth = 1.5
@@ -569,7 +684,11 @@ export function AScanDisplay({
       ctx.stroke()
     }
 
-    // ── Reject level band ─────────────────────────────────────────────────
+    // ── STAGE 4: Reject level band ────────────────────────────────────────
+    // Rejection suppresses signals below a threshold (% FSH). Drawn as a
+    // translucent red band from the baseline up to the reject level. In RF
+    // mode it is symmetric around zero. Any waveform amplitude within the
+    // band is zeroed out during waveform rendering (stage 9).
     if (rejectLevel > 0) {
       const rejectFraction = rejectLevel / 100
       if (rectification === "rf") {
@@ -593,10 +712,16 @@ export function AScanDisplay({
     }
 
     // ── Coordinate converters ─────────────────────────────────────────────
+    // Map between UT domain (time in us, amplitude 0..1 or -1..1) and canvas
+    // pixel coordinates. Used by every subsequent drawing stage.
+    // timeToX: microseconds → horizontal pixel position within the plot area
     const timeToX = (t: number) => {
       return padding.left + ((t - timeRange.min) / (timeRange.max - timeRange.min)) * plotWidth
     }
 
+    // ampToY: normalized amplitude → vertical pixel position
+    // RF mode: bipolar -1..+1 mapped around vertical center (0 at midpoint)
+    // Rectified modes: unipolar 0..1 mapped from bottom (0%) to top (100%)
     const ampToY = (amp: number) => {
       if (rectification === "rf") {
         return padding.top + plotHeight / 2 - (amp * plotHeight) / 2
@@ -604,7 +729,17 @@ export function AScanDisplay({
       return padding.top + plotHeight - amp * plotHeight
     }
 
-    // ── Gate rendering (neumorphic badge labels, translucent fills) ──────
+    // ── STAGE 5: Gate rendering ───────────────────────────────────────────
+    // Gates are timed measurement windows with amplitude thresholds. When the
+    // waveform crosses a gate's threshold within its time span, the gate
+    // "triggers" and captures the peak amplitude + time-of-flight for thickness
+    // calculation. Each gate draws:
+    //   - Translucent fill across its time span (brightens on trigger)
+    //   - Horizontal threshold line (solid when triggered, dashed otherwise)
+    //   - Vertical boundary markers with triangle indicators at top
+    //   - Neumorphic badge label (e.g. "A", "B", "IF")
+    //   - Diamond peak marker + amplitude text when triggered
+    // Gate types: IF (Interface), A (primary measurement), B (second echo for E-E mode)
     const drawGate = (
       gate: GateConfig,
       baseColor: string,
@@ -773,7 +908,13 @@ export function AScanDisplay({
       drawGate(gateB, colors.gateB, colors.gateBFill, "B", gateBMeasurement, gateBFlash)
     }
 
-    // ── DAC Curve Overlay ───────────────────────────────────────────────
+    // ── STAGE 6: DAC Curve Overlay ─────────────────────────────────────
+    // DAC (Distance Amplitude Correction) compensates for signal loss as
+    // sound travels further into the material. Three curves are drawn:
+    //   - Primary DAC: the reference amplitude at each distance (solid line)
+    //   - -6 dB: warning level (amplitude * 0.501, dashed)
+    //   - -14 dB: reject/evaluation level (amplitude * 0.2, dotted)
+    // Points are connected with quadratic bezier curves for smoothness.
     if (dacCurve && dacCurve.length >= 2) {
       // Helper to draw a smooth DAC curve through points with amplitude scaling
       const drawDacLine = (
@@ -838,7 +979,11 @@ export function AScanDisplay({
       drawDacLine(dac14dB, colors.dacDimmer, 1, [3, 3], "-14dB")
     }
 
-    // ── Initial Pulse (Main Bang) label ──────────────────────────────────
+    // ── STAGE 7: Initial Pulse (Main Bang) label ────────────────────────
+    // The "IP" or "main bang" is the electrical excitation pulse at time zero.
+    // Single-element probes show this; dual-element probes suppress it
+    // (showInitialPulse=false) because separate TX/RX crystals eliminate it.
+    // Only labels the region — the actual waveform spike comes from the data.
     if (showInitialPulse) {
       const ipEnd = timeToX(1.5)
       const ipStart = timeToX(0)
@@ -853,7 +998,10 @@ export function AScanDisplay({
       }
     }
 
-    // ── Peak hold waveform (#e04050 at reduced opacity) ───────────────────
+    // ── STAGE 8a: Peak hold trace ─────────────────────────────────────────
+    // Renders the accumulated peak-hold envelope as a red trace with triangle
+    // markers at local maxima. Helps the operator see the maximum amplitude
+    // reached at each point in time, useful for scanning across a test piece.
     if (peakHold && peakWaveform.length > 0) {
       ctx.strokeStyle = colors.peakHold
       ctx.lineWidth = 1
@@ -921,7 +1069,10 @@ export function AScanDisplay({
       }
     }
 
-    // ── Peak Memory trace (displayMode: "peak-memory" or "peak-envelope") ─
+    // ── STAGE 8b: Peak memory / envelope trace ───────────────────────────
+    // "peak-memory" draws an amber stroke showing the accumulated maximum.
+    // "peak-envelope" adds a gradient fill beneath the amber trace, creating
+    // a shaded region that makes the peak envelope visually prominent.
     if ((displayMode === "peak-memory" || displayMode === "peak-envelope") && peakMemoryWaveform.length > 0) {
       // Build peak memory path
       const peakMemPath: { x: number; y: number }[] = []
@@ -963,7 +1114,12 @@ export function AScanDisplay({
       }
     }
 
-    // ── Main waveform: bright teal with glow, 2px width ──────────────────
+    // ── STAGE 9: Main waveform stroke + optional fill ────────────────────
+    // The live waveform is the core visualization. Built in two passes:
+    //   Pass 1: Build the waveform path array, applying reject suppression
+    //           (amplitudes below reject level are zeroed out).
+    //   Pass 2a: Gradient fill under the waveform (rectified or "fill" mode)
+    //   Pass 2b: Stroke the waveform with a 2px teal line + glow shadow
     const rejectFraction = rejectLevel / 100
 
     // Build the waveform path once for both stroke and fill
@@ -1032,7 +1188,7 @@ export function AScanDisplay({
       }
     }
 
-    // Waveform stroke with glow shadow
+    // Waveform stroke with glow shadow — the teal glow simulates CRT phosphor bloom
     ctx.shadowColor = colors.waveformGlow
     ctx.shadowBlur = 12
     ctx.strokeStyle = colors.waveform
@@ -1050,7 +1206,11 @@ export function AScanDisplay({
     ctx.stroke()
     ctx.shadowBlur = 0
 
-    // ── Draw persistence layer onto main canvas ───────────────────────────
+    // ── STAGE 10: Draw persistence layer onto main canvas ─────────────────
+    // The current waveform is drawn onto the persistence canvas (building up
+    // the trail), then the entire persistence buffer is composited onto the
+    // main canvas at 40% opacity. This creates the phosphor afterglow effect
+    // seen on real CRT-based UT instruments.
     if (showPersistence && !frozen) {
       pCtx.strokeStyle = "rgba(0, 212, 170, 0.25)"
       pCtx.lineWidth = 1
@@ -1074,7 +1234,11 @@ export function AScanDisplay({
       ctx.globalAlpha = 1.0
     }
 
-    // ── Reference cursors ─────────────────────────────────────────────────
+    // ── STAGE 11a: Measurement cursors (C1, C2) ──────────────────────────
+    // User-placed crosshair cursors for manual distance/amplitude measurement.
+    // Each cursor shows its position in display units + %FSH. When both C1
+    // and C2 are placed, a delta line and badge show the distance and dB
+    // difference between them — useful for sizing and comparison.
     if (enableCursors) {
       const drawCursor = (cursor: CursorPosition, label: string, color: string) => {
         const cx = timeToX(cursor.time)
@@ -1159,7 +1323,10 @@ export function AScanDisplay({
       }
     }
 
-    // ── Reference Cursor (Flaw Detector style REF crosshair) ─────────────────
+    // ── STAGE 11b: Reference cursor (REF crosshair) ─────────────────────
+    // A fixed reference crosshair placed by the parent component, showing a
+    // known position. Displays the dB difference between the current peak
+    // amplitude and the reference amplitude — green if above, orange if below.
     if (refCursor) {
       const refX = timeToX(refCursor.time)
       const refY = ampToY(refCursor.amplitude)
@@ -1256,11 +1423,15 @@ export function AScanDisplay({
       }
     }
 
-    // ── Axis labels ───────────────────────────────────────────────────────
+    // ── STAGE 12: Axis labels + titles ────────────────────────────────────
+    // X-axis: sound path distance in the selected unit system (mm or in),
+    // computed from time-of-flight: distance = velocity * time / 2.
+    // Y-axis: amplitude in %FSH or dB (logarithmic), with RF mode showing
+    // a bipolar scale (-100% to +100%) and rectified modes showing 0–100%.
     ctx.fillStyle = colors.text
     ctx.font = "10px monospace"
 
-    // X-axis labels
+    // X-axis labels (sound path distance)
     for (let i = 0; i <= majorDivisionsX; i++) {
       const time = timeRange.min + (i / majorDivisionsX) * (timeRange.max - timeRange.min)
       const distance = (effectiveVelocity * time) / 2000
@@ -1329,12 +1500,12 @@ export function AScanDisplay({
     ctx.fillText(amplitudeScale === "db" ? "dB" : "% FSH", 0, 0)
     ctx.restore()
 
-    // ── Plot border ───────────────────────────────────────────────────────
+    // ── STAGE 13: Plot border ──────────────────────────────────────────────
     ctx.strokeStyle = colors.graticule
     ctx.lineWidth = 1.5
     ctx.strokeRect(padding.left, padding.top, plotWidth, plotHeight)
 
-    // ── Zoom indicator (legacy zoomGate + new zoomMode) ─────────────────
+    // ── STAGE 14: Zoom indicator badge ─────────────────────────────────────
     if (zoomGate) {
       ctx.fillStyle = "rgba(255, 200, 80, 0.9)"
       ctx.font = "bold 10px monospace"
@@ -1367,14 +1538,19 @@ export function AScanDisplay({
       ctx.fillText(zoomText, zoomBadgeX + 6, zoomBadgeY + 12)
     }
 
-    // ── Frozen overlay (drawn on canvas, dimming) ─────────────────────────
+    // ── STAGE 15: Frozen overlay ───────────────────────────────────────────
+    // When frozen, a semi-transparent black layer dims the entire plot area.
+    // The waveform data is not updated while frozen (handled by parent).
     if (frozen) {
       // Subtle dimming overlay
       ctx.fillStyle = "rgba(0, 0, 0, 0.2)"
       ctx.fillRect(padding.left, padding.top, plotWidth, plotHeight)
     }
 
-    // ── Top-left status badges row ─────────────────────────────────────────
+    // ── STAGE 16: Top-left status badges row ───────────────────────────────
+    // Badges indicate active display modes: PEAK, PK MEM, PK ENV, FILL,
+    // TCG (Time Corrected Gain), DAC, and cursor mode. Each badge is a small
+    // neumorphic rounded rect with text, positioned left-to-right.
     let badgeOffsetX = padding.left + 4
 
     // Peak hold indicator
@@ -1495,9 +1671,13 @@ export function AScanDisplay({
     computedZoomFactor,
   ])
 
+  // ═════════════════════════════════════════════════════════════════════════
+  // JSX LAYOUT — Three layers: bezel → screen well → canvas pair + overlays
+  // Below the display is a status bar with instrument parameter badges.
+  // ═════════════════════════════════════════════════════════════════════════
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      {/* ── Neumorphic recessed display bezel ─────────────────────────────── */}
+      {/* ── Neumorphic recessed display bezel (outer shell with inset shadow) ── */}
       <div
         className="flex-1 min-h-0 relative rounded-lg"
         style={{
@@ -1583,7 +1763,10 @@ export function AScanDisplay({
         </div>
       </div>
 
-      {/* ── Status bar (neumorphic appearance) ─────────────────────────────── */}
+      {/* ── Status bar — shows Range, Delay, Velocity, SNR, TCG, DAC, Zoom,
+           Reject, Rectification mode, Amplitude scale, and Gain badges.
+           Each badge is color-coded: green/teal = good, amber = warning,
+           red = critical. ─────────────────────────────────────────────── */}
       <div
         className="flex-shrink-0 flex items-center justify-between px-3 py-2 text-xs"
         style={{

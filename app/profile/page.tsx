@@ -1,7 +1,19 @@
+/**
+ * app/profile/page.tsx — Inspector Profile page (route: /profile).
+ *
+ * A simple form that persists user information (name, company, NDT
+ * certification level, etc.) to localStorage.  Data entered here is
+ * intended for inclusion in NDT reports and data logs.
+ *
+ * All state is local — no server calls.  The profile is loaded once on
+ * mount via useEffect to avoid SSR/localStorage mismatches.
+ */
+
 "use client"
 
 import { useState, useEffect } from "react"
 
+/** Shape of the inspector profile stored in localStorage. */
 interface UserProfile {
   name: string
   company: string
@@ -13,6 +25,7 @@ interface UserProfile {
   notes: string
 }
 
+/** localStorage key — changing this will orphan existing saved profiles. */
 const STORAGE_KEY = "ut5000-user-profile"
 
 const defaultProfile: UserProfile = {
@@ -26,6 +39,10 @@ const defaultProfile: UserProfile = {
   notes: "",
 }
 
+/**
+ * Hydrate profile from localStorage.  Returns defaults on SSR or parse
+ * failure.  Spread ensures forward-compatibility if new fields are added.
+ */
 function loadProfile(): UserProfile {
   if (typeof window === "undefined") return defaultProfile
   try {
@@ -37,8 +54,9 @@ function loadProfile(): UserProfile {
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<UserProfile>(defaultProfile)
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState(false) // brief "Saved!" flash feedback
 
+  // Load from localStorage on mount (not during SSR).
   useEffect(() => {
     setProfile(loadProfile())
   }, [])
@@ -163,6 +181,7 @@ export default function ProfilePage() {
   )
 }
 
+/** Card wrapper for a labelled group of form fields. */
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div
@@ -180,6 +199,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
+/** Labelled text input — uses CSS variable colours to respect the active theme. */
 function Field({
   label,
   value,

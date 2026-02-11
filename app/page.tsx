@@ -1,5 +1,14 @@
+/**
+ * app/page.tsx — Home / landing page (route: /).
+ *
+ * Displays the application title and a card grid linking to each available
+ * mode.  Currently two cards: Thickness Gauging and Inspector Profile.
+ * This is a server component — no client-side JS required.
+ */
+
 import Link from "next/link"
 
+/** Mode cards shown on the landing page — add entries here for new routes. */
 const modes = [
   {
     title: "Thickness Gauging",

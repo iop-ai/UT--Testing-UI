@@ -1,3 +1,17 @@
+/**
+ * app/layout.tsx — Root layout for the UT-5000 Pro application.
+ *
+ * Responsibilities:
+ *  1. Load Google Fonts (Inter for body, JetBrains Mono for readouts).
+ *  2. Wrap the app in ThemeProvider (dark mode default, class-based toggling).
+ *  3. Render the persistent top navbar with route links and theme toggle.
+ *  4. Provide the <main> viewport that page components render into.
+ *
+ * The navbar height is 48px (h-12).  <main> fills the remaining viewport
+ * via `h-[calc(100vh-48px)]`.  All colours reference CSS custom properties
+ * from globals.css so they respond to the active theme automatically.
+ */
+
 import type { Metadata } from "next"
 import { JetBrains_Mono, Inter } from "next/font/google"
 import Link from "next/link"
@@ -5,6 +19,8 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { ThemeToggle } from "@/components/theme-toggle"
 import "./globals.css"
 
+// Font variables are exposed as CSS custom properties on <body>
+// and consumed by Tailwind's font-sans / font-mono utilities.
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" })
 const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" })
 
@@ -16,6 +32,7 @@ export const metadata: Metadata = {
   description: "Professional ultrasonic thickness gauge and flaw detector simulator",
 }
 
+/** Top-level navigation links rendered in the navbar. */
 const navLinks = [
   { href: "/", label: "Home" },
   { href: "/thickness", label: "Thickness" },

@@ -1,3 +1,12 @@
+/**
+ * components/theme-toggle.tsx — Light ↔ dark toggle button (navbar).
+ *
+ * Renders a sun/moon icon pair with cross-fade + rotation animation.
+ * Waits for client mount before rendering to avoid hydration mismatch
+ * (next-themes resolves the theme asynchronously on the client).
+ * The placeholder <div> preserves layout space during SSR.
+ */
+
 "use client"
 
 import { useTheme } from "next-themes"
@@ -5,10 +14,12 @@ import { useEffect, useState } from "react"
 
 export function ThemeToggle() {
   const { theme, setTheme } = useTheme()
+  // Prevent hydration mismatch — theme is unknown during SSR.
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => setMounted(true), [])
 
+  // Return a same-size placeholder to avoid layout shift before mount.
   if (!mounted) {
     return <div className="w-8 h-8" />
   }

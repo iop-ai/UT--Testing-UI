@@ -1,13 +1,44 @@
 // =============================================================================
-// Ultrasonic Testing Materials, Couplants, and Transducer Database
+// ut-materials.ts — Material, Couplant, and Transducer Specifications
+//                   with Beam Physics Calculations
 // =============================================================================
-// Real-world acoustic property values sourced from NDT handbooks,
-// ASTM standards, and manufacturer datasheets.
+//
+// PURPOSE:
+//   Central database of acoustic properties for 70+ engineering materials,
+//   4 couplants, and 20+ transducer specifications. Also provides beam physics
+//   calculation functions (near field, beam spread, wavelength) used by the
+//   thickness gauge page and its sub-components.
+//
+// RELATIONSHIP TO OTHER MODULES:
+//   - ut-signal.ts imports material properties from here to drive its waveform
+//     generation engine (attenuation, impedance mismatch, grain scattering, etc.)
+//   - thickness/page.tsx imports calculateNearField, calculateBeamSpread,
+//     calculateWavelength for the Beam Info panel display
+//   - material-panel.tsx and transducer-panel.tsx (orphaned) also consumed this data
+//
+// DATA SOURCES:
+//   Real-world acoustic property values sourced from NDT handbooks (Krautkramer,
+//   Olympus NDT), ASTM standards, and manufacturer datasheets. All velocities
+//   are longitudinal wave speeds at 20 deg C unless noted otherwise.
+//
+// UNITS CONVENTION:
+//   - Velocity: m/s (longitudinal and shear)
+//   - Density: kg/m^3
+//   - Acoustic impedance: MRayl (10^6 kg/(m^2*s))
+//   - Attenuation: dB/mm at the stated reference frequency
+//   - Element diameter: mm
+//   - Near field: mm
+//   - Beam spread: degrees (half-angle)
+//   - Temperature coefficient: (m/s)/deg C (typically negative for solids)
+//
 // =============================================================================
 
 // -----------------------------------------------------------------------------
-// Types & Interfaces
+// Type Definitions & Interfaces
 // -----------------------------------------------------------------------------
+// These types define the shape of material, couplant, and transducer records
+// used throughout the application. MaterialCategory drives grouped dropdowns
+// and filtering in the UI.
 
 export type GrainSize = "fine" | "medium" | "coarse"
 
@@ -29,6 +60,11 @@ export type ProbeType = "contact" | "delay-line" | "dual-element" | "angle-beam"
 
 export type ConnectorType = "BNC" | "Lemo 00" | "Lemo 01" | "Microdot" | "UHF"
 
+/** Full acoustic property record for a solid material. Every material in the
+ *  database carries enough data for the physics engine (ut-signal.ts) to
+ *  simulate realistic waveform behavior: velocity for TOF calculations,
+ *  impedance for reflection/transmission, attenuation for echo amplitude
+ *  decay, and grain size for structural noise modeling. */
 export interface MaterialProperties {
   id: string
   name: string
@@ -57,6 +93,9 @@ export interface MaterialProperties {
   notes?: string
 }
 
+/** Acoustic properties for a liquid couplant used between transducer and test
+ *  piece. Couplants have zero shear velocity (liquids don't support shear waves).
+ *  Viscosity and maxTemperature are practical selection criteria for field use. */
 export interface CouplantProperties {
   id: string
   name: string
@@ -75,6 +114,13 @@ export interface CouplantProperties {
   notes?: string
 }
 
+/** Specification record for an ultrasonic transducer (probe). Includes physical
+ *  parameters (frequency, element diameter, connector) and pre-calculated beam
+ *  characteristics (near field in steel/water, beam spread). The probeType
+ *  determines behavior: contact probes couple directly, delay-line probes add
+ *  a fixed time offset, dual-element probes have separate TX/RX crystals (no
+ *  initial pulse, V-path correction needed), and angle-beam probes introduce
+ *  shear waves at the specified refracted angle via a wedge. */
 export interface TransducerSpec {
   id: string
   name: string
@@ -108,8 +154,12 @@ export interface TransducerSpec {
 }
 
 // -----------------------------------------------------------------------------
-// Surface condition loss factors (dB, one-way additional loss)
+// Surface Condition Loss Factors
 // -----------------------------------------------------------------------------
+// One-way additional signal loss (dB) caused by surface roughness, corrosion,
+// or paint. Applied on top of material attenuation. In practice, a corroded
+// surface can easily add 6 dB of loss per pass (12 dB round-trip), which is
+// why corrosion surveys often require higher gain settings.
 
 export const SURFACE_CONDITION_LOSS: Record<SurfaceCondition, number> = {
   smooth: 0,
@@ -143,11 +193,34 @@ export const MATERIAL_CATEGORY_LABELS: Record<MaterialCategory, string> = {
 }
 
 // -----------------------------------------------------------------------------
-// Comprehensive Material Database
+// Comprehensive Material Database (70+ materials)
 // -----------------------------------------------------------------------------
+// Each entry provides complete acoustic properties for realistic UT simulation.
+// Materials are grouped by metallurgical category:
+//
+//   Carbon Steels     — A36, 4140, 1018, 4340, 1045 (v_L ~ 5850-5900 m/s)
+//   Stainless Steels  — 304, 316, Duplex 2205 (higher attenuation, grain noise)
+//   Aluminum Alloys   — 6061, 7075, 2024 (high velocity ~6300 m/s, low attenuation)
+//   Titanium Alloys   — Grade 2 CP, Ti-6Al-4V (moderate attenuation, aerospace)
+//   Nickel Alloys     — Inconel 625, 718 (high impedance, superalloy applications)
+//   Copper Alloys     — C110, Brass, Phosphor Bronze (lower velocity ~4400-4660 m/s)
+//   Cast Irons        — Gray, Ductile, White (gray has very high attenuation due
+//                        to graphite flakes; ductile is much more UT-friendly)
+//   Plastics          — HDPE, PVC, Nylon, PTFE (very high attenuation, low velocity,
+//                        require low-frequency probes)
+//   Composites        — CFRP, GFRP (anisotropic, velocity depends on fiber direction)
+//
+// Key relationships:
+//   - Higher velocity = thicker material appears thinner on the A-scan time axis
+//   - Higher impedance = stronger reflection at interfaces (good backwall echo)
+//   - Higher attenuation = faster echo decay with distance (limits inspection depth)
+//   - Coarser grain = more structural noise (grass) obscuring small flaw echoes
 
 export const MATERIALS_DB: MaterialProperties[] = [
-  // --- Carbon Steels ---
+  // --- Carbon Steels (5 entries) ---
+  // Most common UT inspection targets. Velocity ~5850-5900 m/s longitudinal.
+  // Low to moderate attenuation. Fine-to-medium grain depending on heat treatment.
+  // Standard calibration blocks (IIW, V1, V2) are typically made from these.
   {
     id: "cs-a36",
     name: "Carbon Steel A36",
@@ -229,7 +302,11 @@ export const MATERIALS_DB: MaterialProperties[] = [
     notes: "Medium carbon steel, shafts and axles",
   },
 
-  // --- Stainless Steels ---
+  // --- Stainless Steels (3 entries) ---
+  // Austenitic grades (304, 316) have higher attenuation and grain noise than
+  // carbon steels due to their coarser, anisotropic microstructure. Duplex 2205
+  // is even more challenging — its two-phase structure causes significant
+  // scattering, often requiring lower frequencies (2.25 MHz or less).
   {
     id: "ss-304",
     name: "Stainless Steel 304",
@@ -279,7 +356,12 @@ export const MATERIALS_DB: MaterialProperties[] = [
     notes: "Two-phase microstructure, higher scattering",
   },
 
-  // --- Aluminum Alloys ---
+  // --- Aluminum Alloys (3 entries) ---
+  // Excellent UT materials: high velocity (~6300 m/s), very low attenuation,
+  // fine grain structure. The high velocity means backwall echoes arrive earlier
+  // on the time base, so range settings need adjustment when switching from steel.
+  // Low acoustic impedance (17 MRayl vs 46 MRayl for steel) means larger
+  // impedance mismatch with couplants.
   {
     id: "al-6061",
     name: "Aluminum 6061-T6",
@@ -329,7 +411,11 @@ export const MATERIALS_DB: MaterialProperties[] = [
     notes: "Aerospace structural alloy, fuselage skins",
   },
 
-  // --- Titanium Alloys ---
+  // --- Titanium Alloys (2 entries) ---
+  // Moderate velocity (~6070-6130 m/s) and impedance. Ti-6Al-4V is the most
+  // inspected titanium alloy (aerospace turbine discs, airframe). Its attenuation
+  // is strongly microstructure-dependent — large prior-beta grains from forging
+  // can cause significant beam scattering at higher frequencies.
   {
     id: "ti-grade2",
     name: "Titanium Grade 2 (CP)",
@@ -363,7 +449,10 @@ export const MATERIALS_DB: MaterialProperties[] = [
     notes: "Most common aerospace Ti alloy, microstructure-dependent attenuation",
   },
 
-  // --- Nickel Alloys ---
+  // --- Nickel Alloys (2 entries) ---
+  // High-impedance superalloys (~47-49 MRayl) used in extreme environments
+  // (jet engines, chemical plants). Moderate-to-high attenuation. Inspection
+  // is complicated by dendritic grain structures in castings and welds.
   {
     id: "ni-inconel625",
     name: "Inconel 625",
@@ -397,7 +486,10 @@ export const MATERIALS_DB: MaterialProperties[] = [
     notes: "Precipitation-hardened superalloy, turbine discs/blades",
   },
 
-  // --- Copper Alloys ---
+  // --- Copper Alloys (3 entries) ---
+  // Lower velocity (~4400-4660 m/s) than steel, so the same thickness reads
+  // as a longer time-of-flight. Moderate impedance (~37-42 MRayl). Brass and
+  // bronze have higher attenuation than pure copper due to alloying scattering.
   {
     id: "cu-c110",
     name: "Copper C110 (ETP)",
@@ -447,7 +539,12 @@ export const MATERIALS_DB: MaterialProperties[] = [
     notes: "Springs, bearings, bushings",
   },
 
-  // --- Cast Irons ---
+  // --- Cast Irons (3 entries) ---
+  // Gray cast iron is notoriously difficult to inspect ultrasonically — graphite
+  // flakes act as internal reflectors, causing extreme attenuation (0.12 dB/mm
+  // at 2.25 MHz) and high structural noise. Low frequencies (1-2.25 MHz) are
+  // mandatory. Ductile iron (spheroidal graphite) is far more UT-friendly, with
+  // attenuation similar to low-alloy steel.
   {
     id: "ci-gray",
     name: "Gray Cast Iron",
@@ -497,7 +594,12 @@ export const MATERIALS_DB: MaterialProperties[] = [
     notes: "Hard carbide structure, wear-resistant linings",
   },
 
-  // --- Plastics ---
+  // --- Plastics / Polymers (4 entries) ---
+  // Very high attenuation (0.7-1.2 dB/mm at 5 MHz), very low velocity
+  // (~1390-2620 m/s), and strong temperature sensitivity. Require low-frequency
+  // probes (1-2.25 MHz) for anything beyond thin sections. The large impedance
+  // mismatch between plastics (~2-3 MRayl) and metals (~30-50 MRayl) makes
+  // plastic/metal interfaces highly reflective.
   {
     id: "pl-hdpe",
     name: "HDPE (High-Density Polyethylene)",
@@ -563,7 +665,12 @@ export const MATERIALS_DB: MaterialProperties[] = [
     notes: "Very high attenuation, chemical-resistant seals/linings",
   },
 
-  // --- Composites ---
+  // --- Composites (2 entries) ---
+  // Fiber-reinforced polymers are highly anisotropic — velocity and attenuation
+  // vary significantly with fiber orientation. CFRP (carbon fiber) is common in
+  // aerospace; GFRP (glass fiber) in wind energy and marine. UT inspection
+  // typically looks for delaminations (inter-ply separations) rather than
+  // through-thickness measurements.
   {
     id: "comp-cfrp",
     name: "CFRP (Carbon Fiber Reinforced Polymer)",
@@ -599,8 +706,19 @@ export const MATERIALS_DB: MaterialProperties[] = [
 ]
 
 // -----------------------------------------------------------------------------
-// Couplant Database
+// Couplant Database (4 common couplants)
 // -----------------------------------------------------------------------------
+// Couplants fill the air gap between transducer and test surface. Without a
+// couplant, the massive impedance mismatch between the transducer face (~30
+// MRayl) and air (~0.0004 MRayl) reflects >99.99% of the sound energy.
+//
+// Selection criteria in the field:
+//   Water      — cheapest, lowest viscosity; runs off vertical surfaces
+//   Glycerin   — best impedance matching, high viscosity; good for verticals
+//   UT Gel     — standard general-purpose; thixotropic, stays in place overhead
+//   Machine Oil — good for high temperatures and rough surfaces; penetrates pits
+//
+// All couplants have zero shear velocity (liquids cannot support shear waves).
 
 export const COUPLANTS_DB: CouplantProperties[] = [
   {
@@ -662,11 +780,30 @@ export const COUPLANTS_DB: CouplantProperties[] = [
 ]
 
 // -----------------------------------------------------------------------------
-// Transducer Database (Commercial-spec probes)
+// Transducer Database (20+ commercial-spec probes)
 // -----------------------------------------------------------------------------
+// Four probe categories, each with distinct use cases:
+//
+//   Contact (6)      — Direct coupling to test surface. Simplest setup. Used for
+//                       general flaw detection and thickness measurement in metals.
+//   Delay Line (3)   — Acrylic/polystyrene buffer between element and surface.
+//                       Separates the initial pulse from near-surface echoes.
+//                       Essential for thin-wall gauging and high-temp surfaces.
+//   Dual Element (3) — Separate TX and RX crystals angled toward each other
+//                       (pitch-catch). No initial pulse on the A-scan, inherent
+//                       focusing at a set depth. Preferred for corrosion gauging.
+//   Angle Beam (6)   — Wedge-mounted to introduce shear waves at 45/60/70 deg.
+//                       Required for weld inspection (sound must enter at an angle
+//                       to interrogate the weld volume and heat-affected zone).
+//
+// modelHint values reference common manufacturer part numbers for identification
+// without using trademarked instrument names in the UI.
 
 export const TRANSDUCERS_DB: TransducerSpec[] = [
-  // --- Contact Probes ---
+  // --- Contact Probes (6 entries) ---
+  // Frequencies from 1 MHz (thick castings) to 15 MHz (thin sheet/coatings).
+  // Larger elements = longer near field + narrower beam = better sensitivity
+  // at depth, but worse near-surface resolution.
   {
     id: "ct-1mhz-25mm",
     name: "1 MHz / 25mm Contact",
@@ -800,7 +937,11 @@ export const TRANSDUCERS_DB: TransducerSpec[] = [
     modelHint: "V116",
   },
 
-  // --- Delay Line Probes ---
+  // --- Delay Line Probes (3 entries) ---
+  // The delay line (typically acrylic) adds a fixed time offset (delayLineMicroseconds)
+  // that shifts the interface echo away from the initial pulse, enabling accurate
+  // measurement of very thin materials and near-surface flaws. Replaceable tips
+  // allow use on hot surfaces without damaging the piezoelectric element.
   {
     id: "dl-5mhz-6mm",
     name: "5 MHz / 6mm Delay Line",
@@ -868,7 +1009,13 @@ export const TRANSDUCERS_DB: TransducerSpec[] = [
     modelHint: "V208",
   },
 
-  // --- Dual Element Probes ---
+  // --- Dual Element Probes (3 entries) ---
+  // Separate transmitter and receiver crystals mounted side-by-side with an
+  // acoustic barrier between them. The angled crystals create a V-shaped beam
+  // path that naturally focuses at a specific depth. Key advantage: no initial
+  // pulse appears on the A-scan, eliminating the dead zone problem. This makes
+  // dual-element probes ideal for corrosion gauging on rough, in-service surfaces.
+  // On the thickness page, dual probes auto-select "full-wave" rectification.
   {
     id: "de-2.25mhz-16mm",
     name: "2.25 MHz / 16mm Dual Element",
@@ -936,7 +1083,13 @@ export const TRANSDUCERS_DB: TransducerSpec[] = [
     modelHint: "D797 / DL-7.5M6",
   },
 
-  // --- Angle Beam Probes ---
+  // --- Angle Beam Probes (6 entries) ---
+  // Wedge-mounted probes that convert longitudinal waves in the wedge to shear
+  // waves in the test material via Snell's law (mode conversion at the interface).
+  // Common refracted angles: 45 deg (general weld inspection), 60 deg (root and
+  // toe cracks), 70 deg (thin-wall welds, surface-breaking cracks). The wedgeAngle
+  // is the physical angle of the acrylic wedge; refractedAngle is the resulting
+  // shear wave angle in steel.
   {
     id: "ab-2.25mhz-45deg",
     name: "2.25 MHz / 45 deg Angle Beam",
@@ -1083,8 +1236,11 @@ export const PROBE_TYPE_LABELS: Record<ProbeType, string> = {
 }
 
 // -----------------------------------------------------------------------------
-// Helper: look up material by ID
+// Lookup Helpers
 // -----------------------------------------------------------------------------
+// Simple ID-based lookups into the three databases. Used by the thickness page
+// to retrieve full property records when the user selects a material, couplant,
+// or transducer from the softkey menu.
 
 export function getMaterialById(id: string): MaterialProperties | undefined {
   return MATERIALS_DB.find((m) => m.id === id)
@@ -1099,9 +1255,12 @@ export function getTransducerById(id: string): TransducerSpec | undefined {
 }
 
 // -----------------------------------------------------------------------------
-// Group materials by category (for grouped select)
+// Grouping Helpers (for UI dropdowns and selection lists)
 // -----------------------------------------------------------------------------
+// These produce category-keyed maps used by grouped <select> elements and
+// material/transducer picker panels in the UI.
 
+/** Group all materials by their MaterialCategory for categorized dropdown menus. */
 export function getMaterialsByCategory(): Record<MaterialCategory, MaterialProperties[]> {
   const grouped = {} as Record<MaterialCategory, MaterialProperties[]>
   for (const mat of MATERIALS_DB) {
@@ -1113,10 +1272,7 @@ export function getMaterialsByCategory(): Record<MaterialCategory, MaterialPrope
   return grouped
 }
 
-// -----------------------------------------------------------------------------
-// Group transducers by probe type
-// -----------------------------------------------------------------------------
-
+/** Group all transducers by their ProbeType for categorized selection UI. */
 export function getTransducersByType(): Record<ProbeType, TransducerSpec[]> {
   const grouped = {} as Record<ProbeType, TransducerSpec[]>
   for (const t of TRANSDUCERS_DB) {
@@ -1131,11 +1287,19 @@ export function getTransducersByType(): Record<ProbeType, TransducerSpec[]> {
 // -----------------------------------------------------------------------------
 // Temperature-Corrected Velocity
 // -----------------------------------------------------------------------------
+// Sound velocity changes with temperature — for most solids it decreases as
+// temperature rises (negative coefficient, typically -0.5 to -1.0 (m/s)/deg C
+// for metals). This matters in field inspections on hot pipelines or vessels
+// where the material may be well above the 20 deg C calibration temperature.
+// A 100 deg C rise in steel causes ~80 m/s velocity drop, which translates
+// to a ~1.4% thickness measurement error if uncorrected.
 
 /**
  * Compute the longitudinal velocity at a given temperature.
- * Reference temperature is 20 deg C.
- * v(T) = v_ref + coeff * (T - 20)
+ * Reference temperature is 20 deg C. Uses a linear approximation:
+ *   v(T) = v_ref + coeff * (T - 20)
+ * Adequate for most metals within -40 to +200 deg C. Water is the notable
+ * exception (non-linear) — see couplantVelocityAtTemperature() below.
  */
 export function velocityAtTemperature(
   refVelocity: number,
@@ -1148,11 +1312,22 @@ export function velocityAtTemperature(
 // -----------------------------------------------------------------------------
 // Frequency-Dependent Attenuation
 // -----------------------------------------------------------------------------
+// Attenuation in real materials is not constant — it increases with frequency.
+// The exponent n characterizes the dominant loss mechanism:
+//   n ~ 1.0  — absorption-dominated (fine-grained metals, plastics)
+//   n ~ 2.0  — Rayleigh scattering (grain size << wavelength, e.g. gray cast iron)
+//   n ~ 1.5  — stochastic scattering (grain size ~ wavelength)
+// This function is called by ut-signal.ts to scale echo amplitude decay.
 
 /**
  * Compute the attenuation coefficient at an arbitrary frequency.
- * alpha(f) = alpha_ref * (f / f_ref)^n
- * Returns dB/mm.
+ *   alpha(f) = alpha_ref * (f / f_ref)^n
+ *
+ * @param attenuationRef  - Attenuation at reference frequency (dB/mm)
+ * @param refFrequency    - Reference frequency (MHz) for the stored coefficient
+ * @param frequencyExponent - Power-law exponent n (see above)
+ * @param frequencyMHz    - Operating frequency to compute attenuation for
+ * @returns Attenuation coefficient in dB/mm at the requested frequency
  */
 export function attenuationAtFrequency(
   attenuationRef: number,
@@ -1167,14 +1342,25 @@ export function attenuationAtFrequency(
 // -----------------------------------------------------------------------------
 // Couplant Modeling Functions
 // -----------------------------------------------------------------------------
+// These functions model the acoustic behavior of the couplant layer between
+// the transducer face and the test material surface. The key physics:
+//
+//   1. At each interface (transducer/couplant, couplant/material), some energy
+//      is reflected and some transmitted, governed by the impedance mismatch.
+//   2. The round-trip signal passes through 4 interfaces total, so mismatch
+//      losses compound quickly.
+//   3. An "ideal" couplant has impedance Z_coup = sqrt(Z_transducer * Z_material),
+//      which is the quarter-wave matching condition from transmission line theory.
+//   4. In practice, all liquid couplants (Z ~ 1.3-2.4 MRayl) are far below the
+//      ideal value for steel (~37 MRayl ideal), so there is always significant
+//      coupling loss — typically 10-15 dB round-trip.
 
 /**
- * Compute the transmission coefficient at a single interface between
- * two media, based on acoustic impedances (in MRayl).
- * Returns linear amplitude transmission coefficient (0-1).
- *
- * T = 2*Z2 / (Z1 + Z2)
- * For intensity: T_intensity = 4*Z1*Z2 / (Z1+Z2)^2
+ * Amplitude transmission coefficient at a single planar interface.
+ * Derived from continuity of pressure and particle velocity at the boundary.
+ *   T = 2*Z2 / (Z1 + Z2)
+ * Returns a value between 0 and ~2 (can exceed 1 for amplitude; energy is
+ * always conserved: T_energy = 4*Z1*Z2 / (Z1+Z2)^2 <= 1).
  */
 export function transmissionCoefficient(z1: number, z2: number): number {
   if (z1 + z2 === 0) return 0
@@ -1267,7 +1453,11 @@ export function couplantImpedanceMatchQuality(
 
 /**
  * Compute couplant velocity adjusted for temperature.
- * Water is special: velocity increases up to ~74 deg C, then decreases.
+ * Water is unique among common liquids: its velocity increases with temperature
+ * up to ~74 deg C (reaching ~1555 m/s), then decreases. This non-linear
+ * behavior is modeled with the Bilaniuk & Wong 5th-order polynomial, which
+ * is accurate to within 0.05 m/s over the 0-100 deg C range.
+ * All other couplants use a simple linear temperature correction.
  */
 export function couplantVelocityAtTemperature(
   couplant: CouplantProperties,
@@ -1291,14 +1481,50 @@ export function couplantVelocityAtTemperature(
 }
 
 // -----------------------------------------------------------------------------
-// Near-Field / Beam Spread Calculators
+// Near-Field / Beam Spread / Wavelength Calculators
 // -----------------------------------------------------------------------------
+// These three functions are the core beam physics calculations imported by the
+// thickness page's Beam Info panel. They compute the fundamental characteristics
+// of the ultrasonic beam produced by a given transducer in a given material:
+//
+//   Near Field (N)   — Distance from transducer face where constructive/
+//                       destructive interference patterns end. Within the near
+//                       field, amplitude fluctuates unpredictably (Fresnel zone),
+//                       making flaw sizing unreliable. Beyond N, the beam
+//                       diverges predictably (Fraunhofer zone).
+//
+//   Beam Spread (theta) — Half-angle of beam divergence beyond the near field.
+//                       Determines the lateral coverage area and sensitivity to
+//                       off-axis reflectors. Smaller spread = more focused beam.
+//
+//   Wavelength (lambda) — Determines minimum detectable flaw size. A flaw must
+//                       be at least ~lambda/2 to produce a detectable reflection
+//                       (Rayleigh scattering limit). Shorter wavelength = better
+//                       resolution but higher attenuation.
+//
+// All three are interconnected: higher frequency or larger diameter increases N,
+// decreases beam spread, and decreases wavelength (better resolution, worse
+// penetration). This is the fundamental frequency/resolution/penetration trade-off
+// in ultrasonic testing.
 
 /**
  * Calculate near-field distance (Fresnel zone length).
- * N = D^2 * f / (4 * v)
- * where D = element diameter (m), f = frequency (Hz), v = velocity (m/s)
- * Returns mm.
+ *
+ * Formula: N = D^2 * f / (4 * v)
+ *   where D = element diameter, f = frequency, v = sound velocity
+ *
+ * Practical meaning: Within distance N from the transducer, the sound field has
+ * unpredictable amplitude maxima and minima. Flaw detection is unreliable in
+ * this zone. The "last axial maximum" occurs at N, after which the beam diverges
+ * smoothly. Inspectors should position reflectors beyond N for valid amplitude-
+ * based sizing.
+ *
+ * Typical values in steel:
+ *   5 MHz / 10mm element -> N ~ 10.6 mm
+ *   2.25 MHz / 13mm element -> N ~ 9.6 mm
+ *   10 MHz / 6mm element -> N ~ 15.3 mm
+ *
+ * @returns Near-field distance in mm
  */
 export function calculateNearField(
   elementDiameterMm: number,
@@ -1315,9 +1541,23 @@ export function calculateNearField(
 }
 
 /**
- * Calculate half-angle beam spread (divergence) for a circular element.
- * sin(theta) = 1.22 * lambda / D
- * Returns degrees.
+ * Calculate half-angle beam spread (divergence) for a circular piston source.
+ *
+ * Formula: sin(theta) = K * lambda / D
+ *   where K = beam edge constant, lambda = wavelength, D = element diameter
+ *
+ * This function uses K = 1.22 (null-to-null, -20 dB edge), which defines the
+ * full beam boundary. The thickness page allows selecting other K values:
+ *   K = 0.44  -> -3 dB edge (half-power)
+ *   K = 0.51  -> -6 dB edge (common industry standard)
+ *   K = 0.88  -> -12 dB edge
+ *   K = 1.22  -> -20 dB edge (null-to-null, default)
+ *
+ * Practical meaning: A narrower beam (smaller angle) concentrates energy for
+ * better sensitivity and lateral resolution, but covers less area per scan pass.
+ * Larger elements and higher frequencies produce narrower beams.
+ *
+ * @returns Half-angle beam spread in degrees
  */
 export function calculateBeamSpread(
   elementDiameterMm: number,
@@ -1336,7 +1576,20 @@ export function calculateBeamSpread(
 }
 
 /**
- * Calculate wavelength in mm.
+ * Calculate wavelength in the test material.
+ *
+ * Formula: lambda = v / f
+ *
+ * Practical meaning: Wavelength determines the minimum detectable flaw size.
+ * The thickness page's Wavelength Info dialog shows three scattering regimes:
+ *   - Rayleigh (flaw < lambda/2):  Flaw too small to detect reliably
+ *   - Stochastic (lambda/2 to lambda): Partial detection, amplitude varies
+ *   - Geometric (flaw > lambda):   Reliable detection and sizing
+ *
+ * Example: 5 MHz in steel (v = 5900 m/s) -> lambda = 1.18 mm,
+ *   so minimum reliably detectable flaw ~ 0.59 mm.
+ *
+ * @returns Wavelength in mm
  */
 export function calculateWavelength(
   frequencyMHz: number,
@@ -1351,10 +1604,14 @@ export function calculateWavelength(
 // -----------------------------------------------------------------------------
 // Surface Condition Modeling
 // -----------------------------------------------------------------------------
+// Surface roughness causes energy scattering at the coupling interface. The
+// effect is frequency-dependent (worse at higher frequencies where the roughness
+// approaches the wavelength), but this simplified model uses fixed dB values.
 
 /**
  * Additional one-way signal loss due to surface condition, in dB.
  * Rough/corroded surfaces scatter energy and reduce coupling efficiency.
+ * For round-trip loss, double the returned value.
  */
 export function surfaceConditionLoss(condition: SurfaceCondition): number {
   return SURFACE_CONDITION_LOSS[condition]
@@ -1363,11 +1620,18 @@ export function surfaceConditionLoss(condition: SurfaceCondition): number {
 // -----------------------------------------------------------------------------
 // Grain Noise Estimation
 // -----------------------------------------------------------------------------
+// Grain boundaries in polycrystalline metals scatter sound energy, producing
+// a noisy "grass" pattern on the A-scan baseline. The noise amplitude depends
+// on the ratio of grain size to wavelength and follows Rayleigh scattering
+// (noise proportional to f^2) when grains are much smaller than the wavelength.
+// Coarse-grained materials like austenitic stainless steel and cast iron
+// produce significantly more grain noise than fine-grained carbon steel.
 
 /**
  * Estimate material grain noise amplitude (relative 0-1) based on grain size
  * and frequency. Higher frequency + coarser grain = more noise.
- * This is a simplified Rayleigh scattering model.
+ * Uses a simplified Rayleigh scattering model: noise ~ grainFactor * (f/5)^2
+ * This feeds into ut-signal.ts to add realistic structural noise to the waveform.
  */
 export function grainNoiseEstimate(
   grainSize: GrainSize,
@@ -1379,12 +1643,16 @@ export function grainNoiseEstimate(
 }
 
 // -----------------------------------------------------------------------------
-// Legacy compatibility: MATERIAL_VELOCITIES equivalent
+// Legacy Compatibility
 // -----------------------------------------------------------------------------
+// Earlier versions of ut-signal.ts used a flat Record<string, {longitudinal, shear}>
+// velocity map. This helper reconstructs that shape from the current database
+// for any code that still expects the old format.
 
 /**
  * Build a simplified velocity map matching the old MATERIAL_VELOCITIES shape,
- * for backward-compatibility with ut-signal.ts if needed.
+ * for backward-compatibility with ut-signal.ts if needed. Combines both
+ * materials and couplants into a single keyed map.
  */
 export function getLegacyVelocityMap(): Record<
   string,

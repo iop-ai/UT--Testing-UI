@@ -1,3 +1,17 @@
+/**
+ * components/ui/dialog.tsx — Modal dialog (shadcn/ui · Radix).
+ *
+ * The only shadcn/ui component actively used in the app.  Consumed by the
+ * thickness page for educational info dialogs (Near Field, Wavelength, etc.).
+ *
+ * Uses Radix Dialog primitives for accessible focus-trapping and portal
+ * rendering.  Each sub-component attaches a `data-slot` attribute so
+ * consumers can target them in CSS selectors if needed.
+ *
+ * NOTE: This file is managed by the shadcn CLI — avoid manual edits
+ * beyond comments.  Re-add via `npx shadcn@latest add dialog` if needed.
+ */
+
 'use client'
 
 import * as React from 'react'
