@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Probe selection moved to info panel**: Probe cycling (prev/next buttons) now lives in the PROBE info panel header instead of SETUP > Probe submenu. Removed "Probe" from SETUP softkey menu and parameter panel. Probe panel label changed from "Name:" to "Probe:" with ◀/▶ navigation buttons.
+- **Probe panel fields**: Renamed "Freq" to "Frequency", "Size" to "Element Size". Added Wave Mode and Bandwidth fields. Removed frequency from probe preset names (e.g., "D790-SM 5 MHz" → "D790-SM"). Reordered: Probe → Frequency → Type → Wave Mode → Element Size → Bandwidth. Decoupled probe selection from rectification — changing probe no longer resets rectification.
+- **Info panel tab icons**: Added lucide-react icons to tab headers — Radio for PROBE, Layers for MATERIAL, Radar for BEAM INFO. Icons are 12px (w-3 h-3) and aligned inline with tab titles.
+- **Info panel tab order**: Reordered left-to-right: Material → Probe → Beam Info → Placeholder.
+- **Status bar badge**: Changed "Thickness Gauge" to "Ultrasonic Thickness Testing (UTT) Simulator"
+- **Beam Info panel labels and order**: Renamed "NF:" to "Near Field:", "Spread:" to "Beam Spread Half-Angle (θ):", "λ:" to "Wavelength (λ):". Reordered fields: Wavelength → Near Field → Beam Spread
+- **Material panel labels**: Renamed "Name:" to "Material:", "Vel:" to "Sound Velocity:", "Thk:" to "Thickness:", "Coat:" to "Coating:". Added new "Curvature:" field (displays FLAT) below Thickness. Thickness display limited to 3 decimal places (thousandths) for imperial. Sound Velocity moved from Material tab to top of Beam Info tab.
+- **K-Value slider**: Replaced the 2x2 button grid with a compact discrete range slider (4 stops: -3dB to -20dB) inline on a single row: `Beam Spread (Half-Angle): 4.2°  K-Value: [slider] -6 dB`.
+
 ### Fixed
 - **Unit conversion in educational dialogs**: Near Field and Wavelength info dialogs now display velocity in the selected unit system (m/s or in/µs) instead of always showing m/s. Lines 1586, 1668 in page.tsx.
 
