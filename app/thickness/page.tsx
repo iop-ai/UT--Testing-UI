@@ -2341,6 +2341,10 @@ function InfoPanelsBar(props: InfoPanelsBarProps) {
         </div>
       )}
 
+      {/* Panel body — scrollable in left-dock, grid in top/bottom dock.
+           Contains all 3 panels + dock toolbar (top/bottom only). */}
+      <div className="info-panels-body">
+
       {/* Material Panel — name, thickness, curvature (fixed FLAT), coating toggle
            Coating toggle (COAT/NONE) is visual-only — no calculation effect yet. */}
       <div className="info-panel-column">
@@ -2648,15 +2652,15 @@ function InfoPanelsBar(props: InfoPanelsBarProps) {
         )}
       </div>
 
-      {/* Dock controls column (top/bottom dock only) — shows reposition buttons.
+      {/* Dock toolbar (top/bottom dock only) — pinned to far right of header row.
            In left-dock mode, these appear in the sidebar header instead. */}
       {!isLeft && (
-        <div className="info-panel-column">
-          <div className="info-tab-header" style={{ cursor: "default" }}>
-            <DockButtons current={dock} onChange={onDockChange} />
-          </div>
+        <div className="info-panels-dock-toolbar">
+          <DockButtons current={dock} onChange={onDockChange} />
         </div>
       )}
+
+      </div>{/* end info-panels-body */}
     </div>
   )
 }

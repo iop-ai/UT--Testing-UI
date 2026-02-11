@@ -7,6 +7,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changed
+- **Info Panels Bar header layout** — DockButtons moved from 4th column to far-right toolbar in top/bottom dock modes:
+  - Panels now use CSS Grid `1fr` columns instead of fixed 25% width (3 equal columns fill available space)
+  - DockButtons pinned right via new `.info-panels-dock-toolbar` class (flex-shrink: 0)
+  - Left-dock mode unchanged (dock buttons remain in sidebar header)
+  - Panels truncate on narrow widths rather than pushing dock buttons off-screen
+- **Left-dock scroll for Info Panels Bar** — panels now scroll independently below pinned header:
+  - Added `.info-panels-body` wrapper around all 3 panel columns + dock toolbar
+  - Left-dock body uses `flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden` for scroll
+  - "Panels" header + dock buttons stay pinned at sidebar top while panels scroll
+  - Top/bottom dock: grid layout moved from outer container to `.info-panels-body`
+- **Fix Info Panels Bar content clipping** — Beam Spread + K-Value row no longer cut off:
+  - Switched top/bottom dock from `display: flex` to `display: grid` (`grid-template-columns: 1fr 1fr 1fr auto`)
+  - Grid avoids the flex-basis: 0% cross-axis sizing issue that caused incorrect container height
+  - Removed `transition: all 0.2s ease` from `.info-panels-container` (prevented height animation clipping)
+  - Columns retain `overflow: visible` and `min-width: 0`
+  - Left-dock flex layout unchanged (`overflow-y: auto` for sidebar scroll)
 - **Complete rewrite of THICKNESS-PAGE-UI-REFERENCE.md** — expanded from 1,325 to 1,645 lines with extreme detail:
   - Added table of contents with 25 linked sections
   - Documented new docking system (top/left/bottom) with sessionStorage persistence, DockButtons component, layout behavior

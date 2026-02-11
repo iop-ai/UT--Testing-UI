@@ -1295,31 +1295,30 @@
  * allowing the user to reposition the info bar relative to the A-scan display.
  * Each dock mode changes the flex direction and panel sizing:
  *
- *   dock-top:    Horizontal row above A-scan, 4 columns at 25% width each
- *   dock-left:   Vertical stack to the left of A-scan, fixed 220px width
- *   dock-bottom: Horizontal row below A-scan, 4 columns at 25% width each
+ *   dock-top:    CSS Grid row above A-scan: 3 equal columns (1fr) + auto dock toolbar
+ *   dock-left:   Vertical flex stack to the left of A-scan, fixed 220px width
+ *   dock-bottom: CSS Grid row below A-scan: 3 equal columns (1fr) + auto dock toolbar
  *
  * The dock-control-btn provides a small icon button for switching positions.
  * ============================================================================= */
 
 .info-panels-container {
   flex-shrink: 0;
-  transition: all 0.2s ease;
 }
 
 .info-panels-dock-top {
-  display: flex;
-  flex-direction: row;
   border-bottom: 1px solid var(--inst-border);
 }
 
-.info-panels-dock-top > .info-panel-column {
-  width: 25%;
-  border-right: 1px solid var(--inst-border);
+.info-panels-dock-top > .info-panels-body {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
 }
 
-.info-panels-dock-top > .info-panel-column:last-child {
-  border-right: none;
+.info-panels-dock-top .info-panel-column {
+  min-width: 0;
+  overflow: visible;
+  border-right: 1px solid var(--inst-border);
 }
 
 .info-panels-dock-left {
@@ -1328,26 +1327,40 @@
   width: 220px;
   min-width: 220px;
   border-right: 1px solid var(--inst-border);
-  overflow-y: auto;
 }
 
-.info-panels-dock-left > .info-panel-column {
+.info-panels-dock-left > .info-panels-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.info-panels-dock-left .info-panel-column {
   border-bottom: 1px solid var(--inst-border);
 }
 
 .info-panels-dock-bottom {
-  display: flex;
-  flex-direction: row;
   border-top: 1px solid var(--inst-border);
 }
 
-.info-panels-dock-bottom > .info-panel-column {
-  width: 25%;
+.info-panels-dock-bottom > .info-panels-body {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+}
+
+.info-panels-dock-bottom .info-panel-column {
+  min-width: 0;
+  overflow: visible;
   border-right: 1px solid var(--inst-border);
 }
 
-.info-panels-dock-bottom > .info-panel-column:last-child {
-  border-right: none;
+.info-panels-dock-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 4px;
 }
 
 .dock-control-btn {
