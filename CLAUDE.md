@@ -2,8 +2,6 @@
 
 > **Environment:** This project runs on **Windows** (win32). Do not use Unix/bash-only tools (e.g., `jq`, `cat`, `grep`). Use PowerShell or Windows-compatible commands. Node.js/pnpm are not available in the Claude Code shell — direct the user to run build commands themselves.
 
-> **MANDATORY PROTOCOL:** Before editing ANY file, run `.\backup-revision.ps1` first. Update `CHANGELOG.md` with every change. Commit immediately after testing. NO EXCEPTIONS.
-
 ## Project Overview
 
 Professional NDT (Non-Destructive Testing) training platform simulating real-world UT instruments with interactive A-scan visualization and thickness gauging. 100% client-side — no backend, no API calls, no database.
@@ -128,20 +126,11 @@ Professional NDT (Non-Destructive Testing) training platform simulating real-wor
 
 **Note:** These components are preserved in case pages are re-added. Full backups exist in `Revisions/`.
 
-#### Documentation & Protocol Files
+#### Documentation
 
-| File | Lines | Purpose |
-|------|-------|---------|
-| `CLAUDE.md` | — | This file — project documentation |
-| `CHANGELOG.md` | 152 | Change log (Keep a Changelog format) |
-| `THICKNESS-PAGE-UI-REFERENCE.md` | 435 | UI element reference with line numbers |
-| `WORKFLOW-SAFEGUARDS.md` | 304 | Detailed 3-step backup/document/commit protocol |
-| `QUICK-START.md` | 114 | Copy/paste commands for common operations |
-| `MANDATORY-PROTOCOL.md` | 77 | Backup enforcement protocol |
-| `.claude-protocol` | 37 | Claude AI pre-edit checklist |
-| `REVERT-INSTRUCTIONS.md` | 67 | Instructions for reverting to pre-audit baseline |
-| `git-commands.md` | 142 | Git workflow reference |
-| `backup-revision.ps1` | 51 | PowerShell backup script → `Revisions/backup_YYYY-MM-DD_HH-mm-ss/` |
+- `CLAUDE.md` — This file
+- `THICKNESS-PAGE-UI-REFERENCE.md` — UI element reference with line numbers
+- `docs/archive/` — Archived protocol files (CHANGELOG, WORKFLOW-SAFEGUARDS, MANDATORY-PROTOCOL, etc.)
 
 #### Styling
 
@@ -435,42 +424,7 @@ d2acc90 Initial commit: UT-5000 Pro NDT Training Platform
 
 ### Untracked Files
 - `NUL` — Windows artifact (ignore)
-- `REVERT-INSTRUCTIONS.md` — Revert documentation
 - `lib/global-units.ts` — Created but never committed
-
-## Backup & Recovery System
-
-### Creating Backups
-
-```powershell
-.\backup-revision.ps1
-```
-
-Creates `Revisions/backup_YYYY-MM-DD_HH-mm-ss/` with full project copy + git info.
-
-### Recovery Options
-
-```bash
-# Option 1: Revert to last commit
-git reset --hard HEAD~1
-
-# Option 2: Revert to specific commit
-git reset --hard 063a42c
-
-# Option 3: Restore from backup
-# Copy from Revisions/backup_YYYY-MM-DD_HH-mm-ss/
-```
-
-### Protocol Files
-
-| File | Purpose |
-|------|---------|
-| `CHANGELOG.md` | Track ALL changes (Keep a Changelog format) |
-| `WORKFLOW-SAFEGUARDS.md` | Detailed 3-step protocol (Backup → Document → Commit) |
-| `QUICK-START.md` | Copy/paste commands for common operations |
-| `MANDATORY-PROTOCOL.md` | Backup enforcement — EVERY.FUCKING.TIME |
-| `.claude-protocol` | Claude AI pre-edit 5-step checklist |
-| `backup-revision.ps1` | PowerShell backup automation script |
 
 ## Known Gaps
 
