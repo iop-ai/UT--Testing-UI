@@ -266,6 +266,7 @@ export default function ThicknessPage() {
   useEffect(() => { setMounted(true) }, [])
 
   const [frozen, setFrozen] = useState(false)
+  const [poweredOn, setPoweredOn] = useState(true)
   const [updateKey, setUpdateKey] = useState(0)
   const [measMode, setMeasMode] = useState<MeasMode>("pe")
 
@@ -347,8 +348,8 @@ export default function ThicknessPage() {
   const echoLostCounterRef = useRef(0)
 
   // STALE CLOSURE PREVENTION
-  const stateRef = useRef({ signal, transducer, material, activeFunction, setupSub, paramIdx, frozen, units, measMode, zeroOffset, materialPresetIdx, probePresetIdx, gateA, gateB, calState, calStepHighlight, secondFActive })
-  stateRef.current = { signal, transducer, material, activeFunction, setupSub, paramIdx, frozen, units, measMode, zeroOffset, materialPresetIdx, probePresetIdx, gateA, gateB, calState, calStepHighlight, secondFActive }
+  const stateRef = useRef({ signal, transducer, material, activeFunction, setupSub, paramIdx, frozen, poweredOn, units, measMode, zeroOffset, materialPresetIdx, probePresetIdx, gateA, gateB, calState, calStepHighlight, secondFActive })
+  stateRef.current = { signal, transducer, material, activeFunction, setupSub, paramIdx, frozen, poweredOn, units, measMode, zeroOffset, materialPresetIdx, probePresetIdx, gateA, gateB, calState, calStepHighlight, secondFActive }
 
   // =========================================================================
   // DERIVED VALUES — useMemo chain for signal generation pipeline
@@ -1125,6 +1126,10 @@ export default function ThicknessPage() {
       return
     }
 
+    if (!s.poweredOn && buttonId !== "on-off") {
+      return
+    }
+
     // -----------------------------------------------------------------------
     // Handle "range" button — primary: cycle range up, 2ndF: enter DELAY mode
     // (intercepted before getButtonAction, which maps primary range to RANGE)
@@ -1231,7 +1236,17 @@ export default function ThicknessPage() {
         // Already handled above
         break
       case "POWER_TOGGLE":
-        // Visual only
+        setPoweredOn((on) => {
+          const next = !on
+          if (!next) {
+            setActiveFunction(null)
+            setSetupSub(null)
+            setParamIdx(0)
+            setSecondFActive(false)
+            setFrozen(false)
+          }
+          return next
+        })
         break
       case "NONE":
         break
@@ -1481,6 +1496,7 @@ export default function ThicknessPage() {
       <div className="flex flex-1 min-h-0">
         <InstrumentPanel>
           <InstrumentScreen
+            poweredOn={poweredOn}
             secondFActive={secondFActive}
             frozen={frozen}
             calActive={calActive}
@@ -1488,16 +1504,12 @@ export default function ThicknessPage() {
               displayValue: thkMeas.stable ? fmt(toDisplay(displayThk), decimals) : "---",
               valid: thkMeas.stable,
               stability: thkMeas.stability,
-              amplitudePct: currentAmpPct,
               modeLabel: measMode !== "pe" ? MEAS_MODE_LABELS[measMode] : undefined,
             }}
             status={{
               gainDb: fmt(signal.gain, 1),
               range: fmt(toDisplay(signal.range), rangeDec),
               rangeUnit: unitLabel,
-              velocity: fmt(velDisplay, velDec),
-              velocityUnit: velUnit,
-              prf: fmt(signal.prf, 0),
               modeLabel: MEAS_MODE_LABELS[measMode],
             }}
             softkeyLabels={softkeyLabelsArr}

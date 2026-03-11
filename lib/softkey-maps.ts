@@ -55,6 +55,7 @@ export function getButtonAction(buttonId: string, secondFActive: boolean): Butto
   // If 2nd F is active, check for secondary functions first
   if (secondFActive) {
     switch (buttonId) {
+      case "second-f": return { type: "TOGGLE_2NDF" }
       case "cal-zero": return { type: "SET_ACTIVE_FUNCTION", fn: "CAL_DO_ZERO" }  // DO ZERO
       case "cal-vel": return { type: "SET_ACTIVE_FUNCTION", fn: null }  // VEL - direct velocity entry
       case "xdcr-recall": return { type: "SET_ACTIVE_FUNCTION", fn: null }  // REF

@@ -2,7 +2,7 @@
 
 export function WorkspacePanel() {
   return (
-    <div className="flex-1 min-w-[60%] flex flex-col items-center justify-center p-6 overflow-hidden">
+    <div className="flex-1 min-w-0 flex flex-col items-center justify-center p-6 overflow-hidden">
       <div className="flex flex-col items-center gap-4 opacity-20">
         {/* Subtle grid pattern background */}
         <div className="relative w-full max-w-md aspect-video rounded-lg border border-dashed border-[var(--inst-border)]">
