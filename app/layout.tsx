@@ -36,6 +36,7 @@ export const metadata: Metadata = {
 const navLinks = [
   { href: "/", label: "Home" },
   { href: "/thickness", label: "Thickness" },
+  { href: "/scan", label: "Scan" },
   { href: "/profile", label: "Profile" },
 ]
 
