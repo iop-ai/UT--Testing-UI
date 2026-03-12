@@ -1,0 +1,113 @@
+[
+  {
+    "key": "D790",
+    "name": "D790",
+    "family": "dual-element-corrosion",
+    "elementMode": "dual",
+    "beamMode": "straight",
+    "frequencyMHz": 5,
+    "elementSizeMm": 10,
+    "elementHeightMm": 5,
+    "elementWidthMm": 5,
+    "centerSeparationMm": 2,
+    "elementGapMm": 1,
+    "roofAngleDeg": 2,
+    "standoffFromWearFaceMm": 0.5,
+    "receiverDelayUs": 0.35,
+    "supportsPulseEcho": true,
+    "supportsEchoEcho": true,
+    "supportsThruCoat": false,
+    "nominalNearFieldMm": 21.2,
+    "preferredThicknessRangeMm": {
+      "min": 2,
+      "max": 50
+    },
+    "notes": [
+      "General dual-element corrosion probe",
+      "Use receiver delay zone instead of classic single-element main bang",
+      "Echo-to-echo capable",
+      "Not a THRU-COAT probe"
+    ]
+  },
+  {
+    "key": "D7908",
+    "name": "D7908",
+    "family": "dual-element-thru-coat",
+    "elementMode": "dual",
+    "beamMode": "straight",
+    "frequencyMHz": 7.5,
+    "elementSizeMm": 8,
+    "elementHeightMm": 4,
+    "elementWidthMm": 4,
+    "centerSeparationMm": 2,
+    "elementGapMm": 1,
+    "roofAngleDeg": 2,
+    "standoffFromWearFaceMm": 0.5,
+    "receiverDelayUs": 0.32,
+    "supportsPulseEcho": true,
+    "supportsEchoEcho": true,
+    "supportsThruCoat": true,
+    "nominalNearFieldMm": 20.3,
+    "preferredThicknessRangeMm": {
+      "min": 1,
+      "max": 25
+    },
+    "notes": [
+      "Dual-element THRU-COAT probe",
+      "Use receiver delay zone instead of classic single-element main bang",
+      "Supports THRU-COAT interval separation"
+    ]
+  },
+  {
+    "key": "D7906",
+    "name": "D7906",
+    "family": "dual-element-thru-coat",
+    "elementMode": "dual",
+    "beamMode": "straight",
+    "frequencyMHz": 5,
+    "elementSizeMm": 10,
+    "elementHeightMm": 5,
+    "elementWidthMm": 5,
+    "centerSeparationMm": 2,
+    "elementGapMm": 1,
+    "roofAngleDeg": 2,
+    "standoffFromWearFaceMm": 0.5,
+    "receiverDelayUs": 0.35,
+    "supportsPulseEcho": true,
+    "supportsEchoEcho": true,
+    "supportsThruCoat": true,
+    "nominalNearFieldMm": 21.2,
+    "preferredThicknessRangeMm": {
+      "min": 2,
+      "max": 50
+    },
+    "notes": [
+      "Dual-element THRU-COAT probe",
+      "Use receiver delay zone instead of classic single-element main bang",
+      "Supports THRU-COAT interval separation"
+    ]
+  },
+  {
+    "key": "C109-RM",
+    "name": "C109-RM",
+    "family": "straight-beam-single",
+    "elementMode": "single",
+    "beamMode": "straight",
+    "frequencyMHz": 5,
+    "elementSizeMm": 13,
+    "standoffFromWearFaceMm": 0,
+    "receiverDelayUs": 0.15,
+    "supportsPulseEcho": true,
+    "supportsEchoEcho": true,
+    "supportsThruCoat": false,
+    "nominalNearFieldMm": 35.8,
+    "preferredThicknessRangeMm": {
+      "min": 4,
+      "max": 75
+    },
+    "notes": [
+      "Single-element straight-beam contact transducer",
+      "Render classic main bang and early ringing"
+    ]
+  }
+]

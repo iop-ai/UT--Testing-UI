@@ -1,0 +1,15 @@
+{
+  "title": "7.95 mm coated plate corrosion sample",
+  "units": "mm",
+  "nominalThickness": 7.95,
+  "flawClass": "corrosion",
+  "materialKey": "carbon-steel",
+  "coated": true,
+  "coating": {
+    "materialKey": "polyurethane",
+    "thickness": 0.9
+  },
+  "geometry": {
+    "type": "plate"
+  }
+}

@@ -1,0 +1,20 @@
+[
+  {
+    "key": "epoxy",
+    "name": "Epoxy",
+    "velocityMs": 2500,
+    "densityKgPerM3": 1200,
+    "notes": [
+      "Coating material for coated specimen workflows"
+    ]
+  },
+  {
+    "key": "polyurethane",
+    "name": "Polyurethane",
+    "velocityMs": 1700,
+    "densityKgPerM3": 1200,
+    "notes": [
+      "Alternate coating material for coated specimen workflows"
+    ]
+  }
+]

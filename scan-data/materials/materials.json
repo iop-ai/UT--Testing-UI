@@ -1,0 +1,16 @@
+[
+  {
+    "key": "carbon-steel",
+    "name": "Carbon Steel",
+    "velocityMs": 5900,
+    "densityKgPerM3": 7850,
+    "attenuationDbPerMm": 0.04,
+    "reflectionCoefficient": 0.9,
+    "examEligible": true,
+    "notes": [
+      "Primary ASNT ISQ UTT training material",
+      "Used for all specimens",
+      "Reflection coefficient is a simulator backwall amplitude parameter"
+    ]
+  }
+]
