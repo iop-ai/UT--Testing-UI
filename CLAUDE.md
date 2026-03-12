@@ -1,10 +1,10 @@
 # Ultrasonic Testing UI
 
-> **Environment:** This project runs on **Windows** (win32). Do not use Unix/bash-only tools (e.g., `jq`, `cat`, `grep`). Use PowerShell or Windows-compatible commands. Node.js/pnpm are not available in the Claude Code shell — direct the user to run build commands themselves.
+> **Environment:** This project runs on **macOS** (darwin). Node.js/pnpm are available. Build commands can be run directly.
 
 ## Project Overview
 
-Professional NDT (Non-Destructive Testing) training platform simulating real-world UT instruments with interactive A-scan visualization and thickness gauging. 100% client-side — no backend, no API calls, no database.
+Professional NDT (Non-Destructive Testing) training platform simulating real-world UT instruments with interactive A-scan visualization, thickness gauging, and real-time corrosion specimen scanning. Primarily client-side with a Next.js API route for scan physics computation.
 
 **Naming Convention:** Generic terminology used throughout (e.g., "TG" for Thickness Gauge) to avoid trademark issues and maintain flexibility. Avoid "38DL PLUS", "Epoch 650" or other branded instrument names in UI text.
 
@@ -29,19 +29,26 @@ Professional NDT (Non-Destructive Testing) training platform simulating real-wor
 
 ## Architecture
 
-### Page Routes (3 Active)
+### Page Routes (4 Active)
 
 | Route | Component | Description |
 |-------|-----------|-------------|
 | `/` | `Home` | Landing page with 2 mode cards (Thickness + Profile) |
 | `/thickness` | `ThicknessPage` | Thickness gauge — A-scan dominant with 4-column info panels, softkey menus, calibration |
+| `/scan` | `ScanPage` | Real-time Wacom pen tracking over corrosion specimen — probe footprint sampling via API route |
 | `/profile` | `ProfilePage` | Inspector profile, global units preference (localStorage persistence) |
+
+### API Routes
+
+| Route | Method | Description |
+|-------|--------|-------------|
+| `/api/scan` | POST | Physics computation — probe footprint sampling + TOF model over corrosion specimen CSV. Request: `{ xMm, yMm, mode? }`. Response: `{ displayedThicknessMm, effectiveMetalThicknessMm, stability, confidence, mode, probeKey }` |
 
 **Deleted Pages (2026-02-10):** `/instrument`, `/flaw-detection`, `/training`, `/tofd`, `/weld-inspection` — all removed. Full backups in `Revisions/backup_2026-02-10_11-32-33/`.
 
 ### Navigation
 
-- **`app/layout.tsx`** — Top navbar with 3 links: Home, Thickness, Profile + ThemeToggle + profile icon
+- **`app/layout.tsx`** — Top navbar with 4 links: Home, Thickness, Scan, Profile + ThemeToggle + profile icon
 - **`components/app-nav.tsx`** — Alternative nav component with 3 items: Home, Thickness, Profile
 - **`app/page.tsx`** — Home page with 2 mode cards (Thickness Gauging + Inspector Profile)
 
@@ -57,6 +64,24 @@ Professional NDT (Non-Destructive Testing) training platform simulating real-wor
 | `lib/ut-settings.ts` | 711 | useSettings hook | Settings persistence — localStorage with versioning |
 | `lib/ut-worker.ts` | 1,080 | useSignalWorker hook | Web Worker — offload heavy physics calculations |
 | `lib/utils.ts` | 6 | ~51 shadcn/ui components | `cn()` helper for class merging (clsx + tailwind-merge) |
+
+#### Scan Domain Libraries (lib/scan/) — Actively Used
+
+Separate domain from the A-scan waveform engine. Ported from `sonata-reference/`. All types consolidated in `lib/scan/types.ts`.
+
+| File | Purpose |
+|------|---------|
+| `lib/scan/types.ts` | All scan domain types (Material, Probe, Specimen, ScanPosition, ReadingMode, CalibrationState, etc.) |
+| `lib/scan/probeFootprint.ts` | Gaussian-weighted probe footprint sampling over thickness map |
+| `lib/scan/tofModel.ts` | Time-of-flight pipeline — layer transit times, probe delays (dual=0.35us, single=0.15us) |
+| `lib/scan/simulateReading.ts` | Combines footprint + TOF + confidence scoring into SimulatedReadingResult |
+| `lib/scan/coatingCompensation.ts` | Coating delta computation (pulse-echo vs echo-echo) |
+| `lib/scan/specimens/parseCsvGrid.ts` | CSV thickness map parser |
+| `lib/scan/specimens/normalize.ts` | Nearest-neighbor resampling to target resolution |
+| `lib/scan/specimens/loadSpecimen.ts` | Specimen loader — reads from `scan-data/` via fs |
+| `lib/scan/calibration/applyCalibration.ts` | Calibration applicability check + interval correction |
+| `lib/scan/calibration/solveCalibration.ts` | Calibration solver + validation |
+| `lib/scan/calibration/blocks.ts` | 3 calibration block definitions |
 
 #### Core Libraries (lib/) — Orphaned (Used Only by Deleted Page Components)
 
@@ -86,6 +111,8 @@ Professional NDT (Non-Destructive Testing) training platform simulating real-wor
 |------|-------|---------|
 | `app/thickness/page.tsx` | 2,146 | Thickness gauge — 7 transducer presets, 3 measurement modes, 8 material presets, 4-column expandable info panels, softkey menu system, calibration workflow, auto-gate tracking, K-Value beam spread, Info dialogs |
 | `app/profile/page.tsx` | ~150 | Inspector profile — name, certification, notes, localStorage persistence |
+| `app/scan/page.tsx` | ~50 | Scan — real-time probe tracking with ScanSurface + ScanReadout, mode cycling (P-E / A-EE / M-EE / T-C) |
+| `app/api/scan/route.ts` | ~80 | Scan API — POST handler, lazy singleton specimen loading, Y-flip, clamping, footprint + reading |
 | `app/page.tsx` | ~40 | Home — 2 mode cards (Thickness + Profile) |
 
 #### Components — Actively Used
@@ -95,6 +122,8 @@ Professional NDT (Non-Destructive Testing) training platform simulating real-wor
 | `components/ascan-display.tsx` | 1,500+ | A-scan Canvas 2D oscilloscope — neumorphic rendering, theme-aware, zoom, DAC/TCG, persistence |
 | `components/theme-provider.tsx` | — | next-themes wrapper |
 | `components/theme-toggle.tsx` | — | Light/dark toggle button |
+| `components/scan-surface.tsx` | ~75 | Pointer-to-mm hit area (101.6mm grid, Y-flipped, touchAction:none) |
+| `components/scan-readout.tsx` | ~80 | Thickness display + stability badge + confidence + mode button |
 | `components/app-nav.tsx` | ~40 | Navigation (Home, Thickness, Profile) |
 | `components/ui/` | ~70 files | shadcn/ui base components (do not edit — use shadcn CLI) |
 
@@ -132,6 +161,26 @@ Professional NDT (Non-Destructive Testing) training platform simulating real-wor
 - `THICKNESS-PAGE-UI-REFERENCE.md` — UI element reference with line numbers
 - `docs/archive/` — Archived protocol files (CHANGELOG, WORKFLOW-SAFEGUARDS, MANDATORY-PROTOCOL, etc.)
 
+#### Scan Data (scan-data/ — server-side only, not in public/)
+
+| File | Purpose |
+|------|---------|
+| `scan-data/specimens/corrosion-001/truth.csv` | 207x208 thickness grid (mm), corrosion specimen |
+| `scan-data/specimens/corrosion-001/metadata.json` | Specimen metadata — 7.95mm nominal, carbon-steel, polyurethane coating (0.9mm) |
+| `scan-data/materials/materials.json` | Material catalog (carbon-steel: 5900 m/s) |
+| `scan-data/probes/probes.json` | Probe catalog (D790, D7908, D7906, C109-RM) |
+| `scan-data/coatings/coatings.json` | Coating catalog (epoxy, polyurethane) |
+
+#### Scan Coordinate System
+
+```
+Browser pixel (0,0 = top-left)
+  -> ScanSurface: v = 1 - yPx/height (flip Y, 0,0 = bottom-left)
+  -> mm: xMm = u * 101.6, yMm = v * 101.6
+  -> API route: mappedY = 101.6 - yMm (flip to map coords, row 0 = top)
+  -> Net: browser top-left = map row 0 col 0 = specimen top-left
+```
+
 #### Styling
 
 | File | Lines | Purpose |
@@ -152,6 +201,7 @@ Pure React hooks (useState, useMemo, useCallback, useEffect). No Redux/Zustand. 
 | `useSignalWorker` | 340+ | Web Worker wrapper — lazy init, message tracking, main-thread fallback |
 | `useAnimationFrame` | 400+ | Canvas animation — RAF throttling (60fps), performance monitoring, dirty rectangles |
 | `useToast` | 190 | Toast notifications — reducer-based, pub/sub, auto-cleanup |
+| `useScanReading` | ~70 | Throttled scan fetch — 100ms time gate, 0.5mm distance gate, AbortController for stale requests |
 
 ## Thickness Page (`/thickness`) — UI Structure
 
@@ -401,30 +451,10 @@ Defined in `app/globals.css` with `:root` (light) and `.dark` overrides:
 
 ## Git History
 
-### Commit Log (as of 2026-02-10)
+**Branch:** `ui-updates` (ahead of origin by 2 commits as of 2026-03-12)
 
-```
-931038c Remove deleted page tabs from layout navbar
-67bab35 Remove instrument, flaw-detection, training, tofd, weld-inspection pages
-1d232dc Update THICKNESS-PAGE-UI-REFERENCE.md with current UI structure
-b6e347c CRITICAL: Add mandatory backup protocol - NO EXCEPTIONS
-4a380dc Add comprehensive revision control and backup workflows
-063a42c UI restructure: 4-column info panels + K-Value + Info dialogs + CHANGELOG
-12093f1 Add comprehensive git commands reference (PRE-AUDIT STABLE BASELINE)
-c611b91 Add backup system for project revisions
-d2acc90 Initial commit: UT-5000 Pro NDT Training Platform
-```
-
-**Branch status:** Local master diverged from origin/master (6 local vs 12 remote commits due to `git reset --hard` revert)
-
-**Safe revert points:**
-- `931038c` — Current HEAD (pages removed, UI restructured)
-- `063a42c` — UI restructure before page deletions
-- `12093f1` — Pre-audit stable baseline (all pages intact)
-
-### Untracked Files
-- `NUL` — Windows artifact (ignore)
-- `lib/global-units.ts` — Created but never committed
+### Untracked Directories
+- `sonata-reference/` — Reference implementation (not part of the app, used as porting source)
 
 ## Known Gaps
 

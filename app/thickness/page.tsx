@@ -1131,18 +1131,7 @@ export default function ThicknessPage() {
     }
 
     // -----------------------------------------------------------------------
-    // Handle "range" button — primary: cycle range up, 2ndF: enter DELAY mode
-    // (intercepted before getButtonAction, which maps primary range to RANGE)
-    // -----------------------------------------------------------------------
-    if (buttonId === "range" && !s.secondFActive) {
-      const inInch = s.units === "in"
-      const rangeStep = inInch ? 25.4 : 10
-      setSignal(sig => ({ ...sig, range: clamp(sig.range + rangeStep, 1, 2000) }))
-      return
-    }
-
-    // -----------------------------------------------------------------------
-    // Route remaining buttons through getButtonAction for standard mapping
+    // Route buttons through getButtonAction for standard mapping
     // -----------------------------------------------------------------------
     const action = getButtonAction(buttonId, s.secondFActive)
 
@@ -1212,6 +1201,14 @@ export default function ThicknessPage() {
         if (s.activeFunction === "GAIN" && (action.direction === "up" || action.direction === "down")) {
           const delta = action.direction === "up" ? 1 : -1
           setSignal(sig => ({ ...sig, gain: clamp(sig.gain + delta, 0, 110) }))
+          break
+        }
+        // When RANGE mode is active, arrow-up/down adjust range
+        if (s.activeFunction === "RANGE" && (action.direction === "up" || action.direction === "down")) {
+          const delta = action.direction === "up" ? 1 : -1
+          const inInch = s.units === "in"
+          const rangeStep = inInch ? 25.4 : 10
+          setSignal(sig => ({ ...sig, range: clamp(sig.range + delta * rangeStep, 1, 2000) }))
           break
         }
         // Route arrow presses through the parameter adjustment system
@@ -1572,6 +1569,7 @@ export default function ThicknessPage() {
             secondFActive={secondFActive}
             frozen={frozen}
             gainActive={activeFunction === "GAIN"}
+            rangeActive={activeFunction === "RANGE"}
           />
         </InstrumentPanel>
 

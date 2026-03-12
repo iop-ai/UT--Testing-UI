@@ -8,9 +8,12 @@ interface ButtonPanelProps {
   secondFActive: boolean
   frozen: boolean
   gainActive: boolean
+  rangeActive?: boolean
+  disabledButtons?: Set<string>
 }
 
-export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive }: ButtonPanelProps) {
+export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive, rangeActive, disabledButtons }: ButtonPanelProps) {
+  const off = (id: string) => disabledButtons?.has(id) ?? false
   return (
     <div className="mt-1.5 pb-3">
       <div className="rounded-[24px] border border-white/10 bg-gradient-to-b from-[#424a55] via-[#2d343e] to-[#1b2028] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-14px_24px_rgba(0,0,0,0.28),0_14px_26px_rgba(0,0,0,0.18)]">
@@ -33,6 +36,7 @@ export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive }
             <InstrumentButton
               color={secondFActive ? "yellow" : "gray"}
               label=""
+              disabled={off("second-f")}
               onClick={() => onButtonPress("second-f")}
             >
               <span className="text-[10px]">2nd F</span>
@@ -46,6 +50,7 @@ export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive }
                   <InstrumentButton
                     color="gray"
                     label=""
+                    disabled={off("cal-zero")}
                     showSecondF={secondFActive}
                     secondFLabel="DO ZERO"
                     onClick={() => onButtonPress("cal-zero")}
@@ -55,6 +60,7 @@ export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive }
                   <InstrumentButton
                     color="gray"
                     label=""
+                    disabled={off("cal-vel")}
                     showSecondF={secondFActive}
                     secondFLabel="VEL"
                     onClick={() => onButtonPress("cal-vel")}
@@ -64,6 +70,7 @@ export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive }
                   <InstrumentButton
                     color="gray"
                     label=""
+                    disabled={off("gain")}
                     active={gainActive}
                     onClick={() => onButtonPress("gain")}
                   >
@@ -72,6 +79,7 @@ export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive }
                   <InstrumentButton
                     color="gray"
                     label=""
+                    disabled={off("xdcr-recall")}
                     showSecondF={secondFActive}
                     secondFLabel="REF"
                     onClick={() => onButtonPress("xdcr-recall")}
@@ -114,18 +122,21 @@ export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive }
                   <InstrumentButton
                     color="gray"
                     label=""
+                    disabled={off("range")}
+                    active={rangeActive}
                     showSecondF={secondFActive}
                     secondFLabel="DELAY"
                     onClick={() => onButtonPress("range")}
                   >
                     <span className="text-[9px]">RANGE</span>
                   </InstrumentButton>
-                  <InstrumentButton color="gray" label="" onClick={() => onButtonPress("wave-adj")}>
+                  <InstrumentButton color="gray" label="" disabled={off("wave-adj")} onClick={() => onButtonPress("wave-adj")}>
                     <span className="text-[9px]">WAVE ADJ</span>
                   </InstrumentButton>
                   <InstrumentButton
                     color="gray"
                     label=""
+                    disabled={off("zoom")}
                     showSecondF={secondFActive}
                     secondFLabel="EtoE"
                     onClick={() => onButtonPress("zoom")}
@@ -135,6 +146,7 @@ export function ButtonPanel({ onButtonPress, secondFActive, frozen, gainActive }
                   <InstrumentButton
                     color="blue"
                     label=""
+                    disabled={off("setup-menu")}
                     showSecondF={secondFActive}
                     secondFLabel="SP MENU"
                     onClick={() => onButtonPress("setup-menu")}
