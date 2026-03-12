@@ -17,6 +17,7 @@ interface ScanReadoutProps {
   physicsReading: PhysicsReading | null
   readingMode: ReadingMode
   onCycleMode: () => void
+  dryCoupling?: boolean
 }
 
 export function ScanReadout({
@@ -24,6 +25,7 @@ export function ScanReadout({
   physicsReading,
   readingMode,
   onCycleMode,
+  dryCoupling,
 }: ScanReadoutProps) {
   return (
     <div
@@ -48,21 +50,22 @@ export function ScanReadout({
       {physicsReading && (
         <>
           <span style={{ color: "var(--muted-foreground)" }}>|</span>
-          <span style={{ color: "var(--primary)" }}>
-            {physicsReading.displayedThicknessMm.toFixed(3)}mm
+          <span style={{ color: dryCoupling ? "var(--muted-foreground)" : "var(--primary)" }}>
+            {dryCoupling ? "N/A" : `${physicsReading.displayedThicknessMm.toFixed(3)}mm`}
           </span>
           <span
             style={{
-              color:
-                physicsReading.stability === "stable"
+              color: dryCoupling
+                ? "var(--inst-readout-los, var(--inst-readout-unstable))"
+                : physicsReading.stability === "stable"
                   ? "var(--inst-readout-stable)"
                   : "var(--inst-readout-unstable)",
             }}
           >
-            {physicsReading.stability}
+            {dryCoupling ? "inadequate coupling" : physicsReading.stability}
           </span>
           <span style={{ color: "var(--muted-foreground)" }}>
-            conf={physicsReading.confidence.toFixed(2)}
+            conf={dryCoupling ? "N/A" : physicsReading.confidence.toFixed(2)}
           </span>
         </>
       )}

@@ -42,24 +42,69 @@ const DISABLED_BUTTONS = new Set([
 export default function ScanPage() {
   const [probePosition, setProbePosition] = useState<ScanPositionMm | null>(null)
   const [readingMode, setReadingMode] = useState<ReadingMode>("pulse-echo")
-  const [gain, setGain] = useState(40)
-  const [range, setRange] = useState(15)
+  const [gain, setGain] = useState(20)
+  const [range, setRange] = useState(20)
   const [frozen, setFrozen] = useState(false)
   const [poweredOn, setPoweredOn] = useState(true)
   const [activeMode, setActiveMode] = useState<ActiveMode>(null)
+  const [dryCoupling, setDryCoupling] = useState(false)
+  const [dryFlicker, setDryFlicker] = useState(false)
+  const dryTickRef = useRef(0)
+  const lastMoveRef = useRef(0)
+  const recoveryPendingRef = useRef(false)
 
   const modeRef = useRef<ReadingMode>(readingMode)
   modeRef.current = readingMode
 
   const { physicsReading, fetchReading, resetPosition } = useScanReading(modeRef)
-  const scanWaveform = useScanWaveform(physicsReading, { gain, range, frozen })
+  const scanWaveform = useScanWaveform(physicsReading, { gain, range, frozen, dryCoupling, dryFlicker })
+
+  // Dry coupling: tick counter at ~5Hz for erratic reading randomness,
+  // plus rare flicker (~7s avg) only while position is actively moving
+  useEffect(() => {
+    if (!dryCoupling) return
+    const id = setInterval(() => {
+      dryTickRef.current++
+      const isMoving = (Date.now() - lastMoveRef.current) < 400
+      if (isMoving && Math.random() < 0.028) {
+        setDryFlicker(true)
+        setTimeout(() => setDryFlicker(false), 25)
+      }
+    }, 200)
+    return () => clearInterval(id)
+  }, [dryCoupling])
+
+  const toggleDryCoupling = useCallback(() => {
+    setDryCoupling((dc) => {
+      if (dc) {
+        // Already active — mark recovery pending, stay degraded until position changes
+        recoveryPendingRef.current = true
+        return true
+      }
+      return true // activate
+    })
+  }, [])
 
   const handlePositionChange = useCallback(
     (pos: ScanPositionMm) => {
-      setProbePosition(pos)
-      if (!frozen) fetchReading(pos)
+      if (recoveryPendingRef.current) {
+        recoveryPendingRef.current = false
+        setDryCoupling(false)
+        setProbePosition(pos)
+        if (!frozen) fetchReading(pos)
+        return
+      }
+      if (dryCoupling && Math.random() < 0.4) return // drop 40% of updates
+      lastMoveRef.current = Date.now()
+      setProbePosition(
+        dryCoupling
+          ? { xMm: pos.xMm + (Math.random() - 0.5) * 1.5,
+              yMm: pos.yMm + (Math.random() - 0.5) * 1.5 }
+          : pos
+      )
+      if (!frozen) fetchReading(pos) // always fetch real position for physics
     },
-    [fetchReading, frozen],
+    [fetchReading, frozen, dryCoupling],
   )
 
   const cycleMode = useCallback(() => {
@@ -123,6 +168,7 @@ export default function ScanPage() {
       if (e.key === "g") setGain((g) => clamp(g - 1, 0, 110))
       if (e.key === "G") setGain((g) => clamp(g + 1, 0, 110))
       if (e.key === "f" || e.key === "F") setFrozen((f) => !f)
+      if (e.key === "d") toggleDryCoupling()
       if (e.key === "Escape") setActiveMode(null)
     }
     window.addEventListener("keydown", onKey)
@@ -131,21 +177,51 @@ export default function ScanPage() {
 
   // Derive measurement display from physics reading
   const modeLabel = MODE_LABELS[readingMode]
-  const measurement = physicsReading
-    ? {
-        displayValue: fmt(physicsReading.displayedThicknessMm, 3),
-        valid: true,
-        stability: (physicsReading.stability === "stable" ? "STABLE" : "UNSTABLE") as
-          | "STABLE"
-          | "UNSTABLE"
-          | "LOS",
+  let measurement: {
+    displayValue: string
+    valid: boolean
+    stability: "STABLE" | "UNSTABLE" | "LOS"
+    modeLabel?: string
+  }
+
+  if (dryCoupling && physicsReading) {
+    // Erratic readings: 70% LOS, 30% wild value — only when actively moving
+    const tick = dryTickRef.current
+    const isMoving = (Date.now() - lastMoveRef.current) < 400
+    const showWild = isMoving && (tick % 10) < 3
+    if (showWild) {
+      const wild = physicsReading.displayedThicknessMm + (Math.sin(tick * 7.3) * 2)
+      measurement = {
+        displayValue: fmt(Math.abs(wild), 3),
+        valid: false,
+        stability: "LOS",
         modeLabel: readingMode !== "pulse-echo" ? modeLabel : undefined,
       }
-    : {
+    } else {
+      measurement = {
         displayValue: "---",
         valid: false,
-        stability: "LOS" as const,
+        stability: "LOS",
+        modeLabel: readingMode !== "pulse-echo" ? modeLabel : undefined,
       }
+    }
+  } else if (physicsReading) {
+    measurement = {
+      displayValue: fmt(physicsReading.displayedThicknessMm, 3),
+      valid: true,
+      stability: (physicsReading.stability === "stable" ? "STABLE" : "UNSTABLE") as
+        | "STABLE"
+        | "UNSTABLE"
+        | "LOS",
+      modeLabel: readingMode !== "pulse-echo" ? modeLabel : undefined,
+    }
+  } else {
+    measurement = {
+      displayValue: "---",
+      valid: false,
+      stability: "LOS" as const,
+    }
+  }
 
   const softkeyLabels: [string, string, string, string] = activeMode
     ? ["", "", "", "EXIT"]
@@ -158,6 +234,7 @@ export default function ScanPage() {
         physicsReading={physicsReading}
         readingMode={readingMode}
         onCycleMode={cycleMode}
+        dryCoupling={dryCoupling}
       />
 
       <div className="flex flex-1 min-h-0">
@@ -205,7 +282,11 @@ export default function ScanPage() {
           />
         </InstrumentPanel>
 
-        <div className="flex-1 min-w-0 relative" style={{ backgroundColor: "var(--background)" }}>
+        <div
+          className="flex-1 min-w-0 relative"
+          style={{ backgroundColor: "var(--background)" }}
+          onAuxClick={(e) => { if (e.button === 1) toggleDryCoupling() }}
+        >
           <ScanSurface
             className="absolute inset-0"
             onPositionChange={handlePositionChange}
