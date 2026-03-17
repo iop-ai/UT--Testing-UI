@@ -18,6 +18,7 @@ interface ScanReadoutProps {
   readingMode: ReadingMode
   onCycleMode: () => void
   dryCoupling?: boolean
+  inOverhang?: boolean
 }
 
 export function ScanReadout({
@@ -26,7 +27,13 @@ export function ScanReadout({
   readingMode,
   onCycleMode,
   dryCoupling,
+  inOverhang,
 }: ScanReadoutProps) {
+  const effectiveStability =
+    dryCoupling ? null
+    : inOverhang ? "unstable"
+    : physicsReading?.stability ?? null
+
   return (
     <div
       className="shrink-0 px-3 py-2 text-sm font-mono flex items-center gap-4 flex-wrap"
@@ -57,12 +64,14 @@ export function ScanReadout({
             style={{
               color: dryCoupling
                 ? "var(--inst-readout-los, var(--inst-readout-unstable))"
-                : physicsReading.stability === "stable"
+                : effectiveStability === "stable"
                   ? "var(--inst-readout-stable)"
                   : "var(--inst-readout-unstable)",
             }}
           >
-            {dryCoupling ? "inadequate coupling" : physicsReading.stability}
+            {dryCoupling
+              ? "inadequate coupling"
+              : effectiveStability ?? physicsReading.stability}
           </span>
           <span style={{ color: "var(--muted-foreground)" }}>
             conf={dryCoupling ? "N/A" : physicsReading.confidence.toFixed(2)}

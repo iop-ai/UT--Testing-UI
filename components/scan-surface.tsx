@@ -1,13 +1,24 @@
 "use client"
 
-import { useRef, useCallback } from "react"
+import { useRef, useCallback, useMemo, useState, useEffect } from "react"
 
 /** Scan grid size in mm (4" x 4" matching specimen exactly). */
 export const SCAN_GRID_MM = 101.6
 
+/** Border radius of the outer scan container in px. */
+const BORDER_RADIUS = 24
+
+/** Overhang strip width — half the border radius. */
+const OVERHANG_PX = BORDER_RADIUS / 2
+
+/** Grid divisions per side (4 in / 0.25 in = 16). */
+const GRID_DIVISIONS = 16
+
 export interface ScanPositionMm {
   xMm: number
   yMm: number
+  /** True when the pointer is in the overhang zone outside the corrosion map. */
+  inOverhang?: boolean
 }
 
 interface ScanSurfaceProps {
@@ -19,10 +30,11 @@ interface ScanSurfaceProps {
 }
 
 /**
- * Hit area that turns pointer (mouse / Wacom pen) position into scan coordinates.
- *
- * Maps pixel position to mm over a 4" x 4" (101.6 mm) grid
- * with (0,0) at lower-left, matching the scan engine coordinate system.
+ * Rounded scan surface with a 16x16 quarter-inch grid.
+ * The inner square is the corrosion map; overhang strips between
+ * the rounded border and the square edge are rendered in a
+ * slightly different grey. Positions in the overhang zone are
+ * flagged via `inOverhang` on the emitted position.
  */
 export function ScanSurface({
   onPositionChange,
@@ -31,38 +43,100 @@ export function ScanSurface({
   className = "",
   "aria-label": ariaLabel = "Scan area - move probe or pen to report position",
 }: ScanSurfaceProps) {
-  const elRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const [squareSize, setSquareSize] = useState(0)
+
+  // Compute the largest square that fits inside the container
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      setSquareSize(Math.min(width, height))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
-      const el = elRef.current
-      if (!el || !onPositionChange) return
+      const grid = gridRef.current
+      if (!grid || !onPositionChange) return
 
-      const rect = el.getBoundingClientRect()
+      const rect = grid.getBoundingClientRect()
       const xPx = e.clientX - rect.left
       const yPx = e.clientY - rect.top
 
-      const u = Math.max(0, Math.min(1, xPx / rect.width))
-      const v = Math.max(0, Math.min(1, 1 - yPx / rect.height))
+      // Normalize relative to the inner grid (corrosion map)
+      const u = xPx / rect.width
+      const v = 1 - yPx / rect.height
 
-      const xMm = u * SCAN_GRID_MM
-      const yMm = v * SCAN_GRID_MM
+      // Position outside [0,1] means pointer is in the overhang zone
+      const inOverhang = u < 0 || u > 1 || v < 0 || v > 1
 
-      onPositionChange({ xMm, yMm })
+      // Clamp mm values to the grid bounds
+      const xMm = Math.max(0, Math.min(SCAN_GRID_MM, u * SCAN_GRID_MM))
+      const yMm = Math.max(0, Math.min(SCAN_GRID_MM, v * SCAN_GRID_MM))
+
+      onPositionChange({ xMm, yMm, inOverhang })
     },
     [onPositionChange],
   )
 
+  // SVG grid lines for 16x16 quarter-inch divisions
+  const gridLines = useMemo(() => {
+    const elements: React.ReactElement[] = []
+    for (let i = 0; i <= GRID_DIVISIONS; i++) {
+      const pct = `${(i / GRID_DIVISIONS) * 100}%`
+      const isEdge = i === 0 || i === GRID_DIVISIONS
+      const strokeW = isEdge ? 1.0 : 0.5
+      const opacity = isEdge ? 0.5 : 1
+      elements.push(
+        <line key={`v${i}`} x1={pct} y1="0%" x2={pct} y2="100%"
+          stroke="var(--scan-grid-line)" strokeWidth={strokeW} opacity={opacity} />,
+        <line key={`h${i}`} x1="0%" y1={pct} x2="100%" y2={pct}
+          stroke="var(--scan-grid-line)" strokeWidth={strokeW} opacity={opacity} />,
+      )
+    }
+    return elements
+  }, [])
+
   return (
     <div
-      ref={elRef}
-      role="application"
-      aria-label={ariaLabel}
-      className={`touch-none select-none ${className}`}
-      onPointerMove={handlePointerMove}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
-      style={{ touchAction: "none" }}
-    />
+      ref={containerRef}
+      className={`w-full h-full flex items-center justify-center ${className}`}
+    >
+      {squareSize > 0 && (
+        <div
+          className="touch-none select-none"
+          style={{
+            width: squareSize,
+            height: squareSize,
+            borderRadius: BORDER_RADIUS,
+            padding: OVERHANG_PX,
+            backgroundColor: "var(--scan-overhang-bg)",
+            boxShadow: "0 2px 8px rgba(0,0,0,.25)",
+            touchAction: "none",
+          }}
+          onPointerMove={handlePointerMove}
+          onPointerEnter={onPointerEnter}
+          onPointerLeave={onPointerLeave}
+          role="application"
+          aria-label={ariaLabel}
+        >
+          {/* Inner square — the actual corrosion map grid */}
+          <div
+            ref={gridRef}
+            className="w-full h-full relative"
+            style={{ backgroundColor: "var(--scan-grid-bg)" }}
+          >
+            <svg className="absolute inset-0 w-full h-full pointer-events-none">
+              {gridLines}
+            </svg>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }

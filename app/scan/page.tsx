@@ -41,6 +41,7 @@ const DISABLED_BUTTONS = new Set([
 
 export default function ScanPage() {
   const [probePosition, setProbePosition] = useState<ScanPositionMm | null>(null)
+  const [inOverhang, setInOverhang] = useState(false)
   const [readingMode, setReadingMode] = useState<ReadingMode>("pulse-echo")
   const [gain, setGain] = useState(20)
   const [range, setRange] = useState(20)
@@ -90,10 +91,12 @@ export default function ScanPage() {
       if (recoveryPendingRef.current) {
         recoveryPendingRef.current = false
         setDryCoupling(false)
+        setInOverhang(!!pos.inOverhang)
         setProbePosition(pos)
         if (!frozen) fetchReading(pos)
         return
       }
+      setInOverhang(!!pos.inOverhang)
       if (dryCoupling && Math.random() < 0.4) return // drop 40% of updates
       lastMoveRef.current = Date.now()
       setProbePosition(
@@ -206,10 +209,11 @@ export default function ScanPage() {
       }
     }
   } else if (physicsReading) {
+    const baseStability = physicsReading.stability === "stable" ? "STABLE" : "UNSTABLE"
     measurement = {
       displayValue: fmt(physicsReading.displayedThicknessMm, 3),
       valid: true,
-      stability: (physicsReading.stability === "stable" ? "STABLE" : "UNSTABLE") as
+      stability: (inOverhang ? "UNSTABLE" : baseStability) as
         | "STABLE"
         | "UNSTABLE"
         | "LOS",
@@ -235,6 +239,7 @@ export default function ScanPage() {
         readingMode={readingMode}
         onCycleMode={cycleMode}
         dryCoupling={dryCoupling}
+        inOverhang={inOverhang}
       />
 
       <div className="flex flex-1 min-h-0">
@@ -283,15 +288,20 @@ export default function ScanPage() {
         </InstrumentPanel>
 
         <div
-          className="flex-1 min-w-0 relative"
+          className="flex-1 min-w-0 flex items-center justify-center p-4"
           style={{ backgroundColor: "var(--background)" }}
           onAuxClick={(e) => { if (e.button === 1) toggleDryCoupling() }}
+          onPointerLeave={() => {
+            if (!frozen) {
+              setProbePosition(null)
+              setInOverhang(false)
+            }
+          }}
         >
           <ScanSurface
-            className="absolute inset-0"
             onPositionChange={handlePositionChange}
             onPointerLeave={() => {
-              if (!frozen) setProbePosition(null)
+              if (!frozen) setInOverhang(true)
             }}
             aria-label="Scan area - move Wacom pen to report XY position (4in x 4in grid)"
           />

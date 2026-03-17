@@ -284,6 +284,15 @@
   --inst-purple:          #7c3aed;
   --inst-purple-bg:       rgba(124, 58, 237, 0.12);
 
+  /* ── Scan Grid Tokens ─────────────────────────────────────────────────────
+   * Used by the ScanSurface component. The grid background is the inner
+   * corrosion-map area; the overhang background is the thin strip between
+   * the rounded container border and the square map edge.
+   * ──────────────────────────────────────────────────────────────────────── */
+  --scan-grid-bg:         #e2e5ea;
+  --scan-overhang-bg:     #ced2d8;
+  --scan-grid-line:       rgba(0, 0, 0, 0.18);
+
   /* ── Info Panel Neumorphic Tokens ───────────────────────────────────────────
    * The expandable info panels (Probe, Material, Beam Info) on the thickness
    * page use a neumorphic (soft UI) design with layered shadows to create
@@ -490,6 +499,11 @@
   --inst-green-bg:        rgba(68, 204, 136, 0.20);
   --inst-purple:          #cc88ee;
   --inst-purple-bg:       rgba(170, 68, 204, 0.20);
+
+  /* ── Scan Grid Tokens (dark) ───────────────────────────────────────────── */
+  --scan-grid-bg:         #1c1f26;
+  --scan-overhang-bg:     #282c34;
+  --scan-grid-line:       rgba(255, 255, 255, 0.12);
 
   /* ── Info Panel Neumorphic Tokens (dark) ─────────────────────────────────
    * Shadows are deeper in dark mode (higher alpha) to maintain the
