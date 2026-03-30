@@ -14,17 +14,25 @@ const OVERHANG_PX = BORDER_RADIUS / 2
 /** Grid divisions per side (4 in / 0.25 in = 16). */
 const GRID_DIVISIONS = 16
 
+export type PointerSource = "pen" | "mouse"
+
 export interface ScanPositionMm {
   xMm: number
   yMm: number
   /** True when the pointer is in the overhang zone outside the corrosion map. */
   inOverhang?: boolean
+  /** "pen" for Wacom stylus, "mouse" for trackpad/mouse. */
+  source?: PointerSource
 }
 
 interface ScanSurfaceProps {
   onPositionChange?: (position: ScanPositionMm) => void
   onPointerEnter?: () => void
   onPointerLeave?: () => void
+  /** Fires only when a pen (Wacom) leaves EMR detection range over the surface. */
+  onPenLeave?: () => void
+  /** Fires only when a pen (Wacom) enters EMR detection range over the surface. */
+  onPenEnter?: () => void
   className?: string
   "aria-label"?: string
 }
@@ -40,6 +48,8 @@ export function ScanSurface({
   onPositionChange,
   onPointerEnter,
   onPointerLeave,
+  onPenLeave,
+  onPenEnter,
   className = "",
   "aria-label": ariaLabel = "Scan area - move probe or pen to report position",
 }: ScanSurfaceProps) {
@@ -79,7 +89,8 @@ export function ScanSurface({
       const xMm = Math.max(0, Math.min(SCAN_GRID_MM, u * SCAN_GRID_MM))
       const yMm = Math.max(0, Math.min(SCAN_GRID_MM, v * SCAN_GRID_MM))
 
-      onPositionChange({ xMm, yMm, inOverhang })
+      const source: PointerSource = e.pointerType === "pen" ? "pen" : "mouse"
+      onPositionChange({ xMm, yMm, inOverhang, source })
     },
     [onPositionChange],
   )
@@ -120,8 +131,14 @@ export function ScanSurface({
             touchAction: "none",
           }}
           onPointerMove={handlePointerMove}
-          onPointerEnter={onPointerEnter}
-          onPointerLeave={onPointerLeave}
+          onPointerEnter={(e) => {
+            onPointerEnter?.()
+            if (e.pointerType === "pen") onPenEnter?.()
+          }}
+          onPointerLeave={(e) => {
+            onPointerLeave?.()
+            if (e.pointerType === "pen") onPenLeave?.()
+          }}
           role="application"
           aria-label={ariaLabel}
         >

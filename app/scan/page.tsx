@@ -49,6 +49,8 @@ export default function ScanPage() {
   const [poweredOn, setPoweredOn] = useState(true)
   const [activeMode, setActiveMode] = useState<ActiveMode>(null)
   const [dryCoupling, setDryCoupling] = useState(false)
+  const [penLifted, setPenLifted] = useState(false)
+  const badCoupling = dryCoupling || penLifted
   const [dryFlicker, setDryFlicker] = useState(false)
   const dryTickRef = useRef(0)
   const lastMoveRef = useRef(0)
@@ -58,12 +60,12 @@ export default function ScanPage() {
   modeRef.current = readingMode
 
   const { physicsReading, fetchReading, resetPosition } = useScanReading(modeRef)
-  const scanWaveform = useScanWaveform(physicsReading, { gain, range, frozen, dryCoupling, dryFlicker })
+  const scanWaveform = useScanWaveform(physicsReading, { gain, range, frozen, dryCoupling: badCoupling, dryFlicker })
 
   // Dry coupling: tick counter at ~5Hz for erratic reading randomness,
   // plus rare flicker (~7s avg) only while position is actively moving
   useEffect(() => {
-    if (!dryCoupling) return
+    if (!badCoupling) return
     const id = setInterval(() => {
       dryTickRef.current++
       const isMoving = (Date.now() - lastMoveRef.current) < 400
@@ -73,7 +75,7 @@ export default function ScanPage() {
       }
     }, 200)
     return () => clearInterval(id)
-  }, [dryCoupling])
+  }, [badCoupling])
 
   const toggleDryCoupling = useCallback(() => {
     setDryCoupling((dc) => {
@@ -93,21 +95,22 @@ export default function ScanPage() {
         setDryCoupling(false)
         setInOverhang(!!pos.inOverhang)
         setProbePosition(pos)
-        if (!frozen) fetchReading(pos)
+        if (!frozen && pos.source === "pen") fetchReading(pos)
         return
       }
       setInOverhang(!!pos.inOverhang)
-      if (dryCoupling && Math.random() < 0.4) return // drop 40% of updates
+      if (badCoupling && Math.random() < 0.4) return // drop 40% of updates
       lastMoveRef.current = Date.now()
       setProbePosition(
-        dryCoupling
+        badCoupling
           ? { xMm: pos.xMm + (Math.random() - 0.5) * 1.5,
               yMm: pos.yMm + (Math.random() - 0.5) * 1.5 }
           : pos
       )
-      if (!frozen) fetchReading(pos) // always fetch real position for physics
+      // Only fetch physics from pen (Wacom) — ignore trackpad for readings
+      if (!frozen && pos.source === "pen") fetchReading(pos)
     },
-    [fetchReading, frozen, dryCoupling],
+    [fetchReading, frozen, badCoupling],
   )
 
   const cycleMode = useCallback(() => {
@@ -187,7 +190,7 @@ export default function ScanPage() {
     modeLabel?: string
   }
 
-  if (dryCoupling && physicsReading) {
+  if (badCoupling && physicsReading) {
     // Erratic readings: 70% LOS, 30% wild value — only when actively moving
     const tick = dryTickRef.current
     const isMoving = (Date.now() - lastMoveRef.current) < 400
@@ -238,7 +241,7 @@ export default function ScanPage() {
         physicsReading={physicsReading}
         readingMode={readingMode}
         onCycleMode={cycleMode}
-        dryCoupling={dryCoupling}
+        dryCoupling={badCoupling}
         inOverhang={inOverhang}
       />
 
@@ -303,6 +306,8 @@ export default function ScanPage() {
             onPointerLeave={() => {
               if (!frozen) setInOverhang(true)
             }}
+            onPenLeave={() => { if (!frozen) setPenLifted(true) }}
+            onPenEnter={() => { setPenLifted(false) }}
             aria-label="Scan area - move Wacom pen to report XY position (4in x 4in grid)"
           />
         </div>

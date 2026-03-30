@@ -46,6 +46,7 @@ export function ScanReadout({
       <span>Probe:</span>
       {probePosition ? (
         <span>
+          {probePosition.source === "pen" ? "Pen" : "Pad"}:{" "}
           X={probePosition.xMm.toFixed(2)}mm Y={probePosition.yMm.toFixed(2)}mm
         </span>
       ) : (
